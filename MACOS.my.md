@@ -91,6 +91,8 @@ Block ကို ဖယ်ပြီး မူရင်းဖိုင် (backup)
 
 WorkBuddy အတွက် — `memory/<uid>_memory.md` ကို `.bak-inject` ကနေ ပြန်ထားတယ်၊ `MEMORY.md` ကို `.bak` ကနေ ပြန်ထားတယ်၊ `app-config.json` ကလည်း မူလအတိုင်း ပြန်ဖြစ်တယ်။
 
+> **DeepSeek Harness** ကို `dsh` လို့ ခေါ်တယ် — `install dsh` ဒါမှမဟုတ် `install deepseek` (alias) နှစ်မျိုးလုံး ရတယ်။
+
 ## သတိထားရမယ့် အချက်
 
 - **Website က UI ပုံစံတူပဲ။** Browser ကနေ သင့်စက်ထဲ ဘာမှ ရေးလို့မရဘူး။ Site ပေါ်က «ထိုးသွင်းရန်» ခလုတ်က drawer ဖွင့်ပြီး command ပြတာပဲ။ တကယ်ထည့်တာက Terminal ထဲက `zerox-mac.sh` (Windows ဆိုရင် `.ps1`) ပါ။
