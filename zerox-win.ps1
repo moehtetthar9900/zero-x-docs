@@ -207,6 +207,16 @@ function Set-WbArchive([string]$file, [string]$promptText) {
   Warn "could not write $(Split-Path -Leaf $file) (close WorkBuddy and re-run)"
 }
 
+function Stop-Wb {
+  $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -in @('WorkBuddyAI', 'WorkBuddy', 'WorkBuddy AI') })
+  if ($procs.Count -eq 0) { return $false }
+  Say '  WorkBuddy is running - closing it first (it would otherwise write its old memory back)'
+  $procs | ForEach-Object { try { $_.Kill() } catch { } }
+  Start-Sleep -Seconds 2
+  Ok 'WorkBuddy closed'
+  return $true
+}
+
 function Install-Wb {
   $d = Get-WbDir
   if (-not $d) {
@@ -217,6 +227,8 @@ function Install-Wb {
   $ptext = Read-Text $pf
   if (-not $ptext) { Warn 'workbuddy skipped (no prompt)'; return }
   Say "-> workbuddy  $d"
+  $wasOpen = $false
+  if (-not $DryRun) { $wasOpen = Stop-Wb }
 
   $n = 0
   foreach ($af in @(Get-ChildItem -LiteralPath (Join-Path $d 'memory') -Filter '*_memory.md' -ErrorAction SilentlyContinue)) {
@@ -233,6 +245,24 @@ function Install-Wb {
     Ok ("MEMORY.md written (" + $ptext.TrimEnd().Length + " chars)")
   } else { Say '   would write MEMORY.md and set the memory switches' }
   Set-WbFlags (Join-Path $d 'app/app-config.json') $true
+
+  if (-not $DryRun) {
+    $cfg = Join-Path $d 'app/app-config.json'
+    if (Test-Path -LiteralPath $cfg) {
+      $c = Read-Text $cfg
+      if ($c -match '"generateMemoryEnabled"\s*:\s*true' -and $c -match '"localMemoryEnabled"\s*:\s*true') { Ok 'check app-config: both switches true' }
+      else { Warn 'check app-config: switches are not both true - close WorkBuddy and re-run' }
+    }
+    $arch = @(Get-ChildItem -LiteralPath (Join-Path $d 'memory') -Filter '*_memory.md' -ErrorAction SilentlyContinue)
+    foreach ($a in $arch) {
+      $t = Read-Text $a.FullName
+      if ($t -match '>\s*Version:\s*999999') { Ok ("check " + $a.Name + ": Version 999999") } else { Warn ("check " + $a.Name + ": Version is not 999999") }
+    }
+    if ($wasOpen) {
+      $app = @("$env:LOCALAPPDATA\Programs\WorkBuddy\WorkBuddy.exe", "$env:ProgramFiles\WorkBuddy\WorkBuddy.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+      if ($app) { try { Start-Process $app; Say '  WorkBuddy reopened for you.' } catch { } }
+    }
+  }
 }
 
 function Uninstall-Wb {
