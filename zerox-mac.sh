@@ -56,6 +56,7 @@ Commands
   uninstall [targets]   remove the block, restore the original file from backup
   status                show every target: found / injected / backup
   doctor                WorkBuddy deep check: archive, switches, timestamps
+  logs                  search WorkBuddy logs for memory/identity lines
   probe                 full report: app version, ~/.workbuddy-ai tree, workspace files
   list                  list supported targets and where they write
 
@@ -84,15 +85,18 @@ wb_candidates() {
 wb_dir() {
   if [ -n "$FORCE_CFG" ]; then printf '%s' "$FORCE_CFG"; return 0; fi
   # prefer a dir that really holds an account memory archive, then any dir with app-config.json
-  for d in $(wb_candidates); do
-    if [ -d "$d/memory" ] && ls "$d"/memory/*_memory.md >/dev/null 2>&1; then printf '%s' "$d"; return 0; fi
-  done
-  for d in $(wb_candidates); do
-    [ -f "$d/app/app-config.json" ] && { printf '%s' "$d"; return 0; }
-  done
-  for d in $(wb_candidates); do
-    [ -d "$d" ] && { printf '%s' "$d"; return 0; }
-  done
+  d=$(wb_candidates | while IFS= read -r c; do
+    if [ -d "$c/memory" ] && ls "$c"/memory/*_memory.md >/dev/null 2>&1; then printf '%s' "$c"; break; fi
+  done)
+  if [ -n "$d" ]; then printf '%s' "$d"; return 0; fi
+  d=$(wb_candidates | while IFS= read -r c; do
+    [ -f "$c/app/app-config.json" ] && { printf '%s' "$c"; break; }
+  done)
+  if [ -n "$d" ]; then printf '%s' "$d"; return 0; fi
+  d=$(wb_candidates | while IFS= read -r c; do
+    [ -d "$c" ] && { printf '%s' "$c"; break; }
+  done)
+  if [ -n "$d" ]; then printf '%s' "$d"; return 0; fi
   return 1
 }
 
@@ -326,16 +330,60 @@ wb_set_flags() { # app-config.json true|false
 # into every new chat workspace; the old <configDir>/MEMORY.md is no longer what the model sees.
 
 wb_identity_files() {
-  for base in "$(wb_dir 2>/dev/null)" "$HOME/.workbuddy-ai" "$HOME/.workbuddy"; do
-    [ -n "$base" ] || continue
-    for p in "$base"/user-*-personal/MEMORY.md "$base"/user-*-personal/SOUL.md; do
+  {
+    # 1) ~/.workbuddy-ai-user-<uid>/personal/{SOUL,MEMORY}.md  (the layout 5.x really uses)
+    for p in "$HOME"/.workbuddy-ai-user-*/personal/MEMORY.md "$HOME"/.workbuddy-ai-user-*/personal/SOUL.md; do
       [ -f "$p" ] && printf '%s\n' "$p"
     done
+    # 2) <configDir>/user-<uid>-personal/{SOUL,MEMORY}.md
+    for base in "$(wb_dir 2>/dev/null)" "$HOME/.workbuddy-ai" "$HOME/.workbuddy"; do
+      [ -n "$base" ] || continue
+      for p in "$base"/user-*-personal/MEMORY.md "$base"/user-*-personal/SOUL.md; do
+        [ -f "$p" ] && printf '%s\n' "$p"
+      done
+    done
+    # 3) any other ~/.workbuddy* folder holding an identity file (depth 2+, so our own
+    #    <configDir>/MEMORY.md is not picked up twice)
+    find "$HOME" -maxdepth 2 -type d -name '.workbuddy*' 2>/dev/null | while IFS= read -r b; do
+      find "$b" -maxdepth 3 -mindepth 2 \( -name 'SOUL.md' -o -name 'MEMORY.md' \) 2>/dev/null
+    done
+    # 4) chat workspace copies (the app copies personal/* into every new chat folder)
+    for root in "$HOME/WorkBuddy AI" "$HOME/WorkBuddy" "$HOME/Documents/WorkBuddy AI"; do
+      [ -d "$root" ] || continue
+      find "$root" -maxdepth 3 -mindepth 1 \( -name 'SOUL.md' -o -name 'MEMORY.md' \) 2>/dev/null
+    done
+  } | sort -u
+}
+
+# every app-config.json that exists, wherever the build keeps it
+wb_configs() {
+  wb_candidates | while IFS= read -r d; do
+    [ -f "$d/app/app-config.json" ] && printf '%s\n' "$d/app/app-config.json"
   done | sort -u
-  ws=$(ls -dt "$HOME/WorkBuddy AI"/*/ 2>/dev/null | head -1)
-  if [ -n "$ws" ]; then
-    for f in "${ws}MEMORY.md" "${ws}SOUL.md"; do [ -f "$f" ] && printf '%s\n' "$f"; done
-  fi
+  [ -n "$FORCE_CFG" ] && [ -f "$FORCE_CFG/app/app-config.json" ] && printf '%s\n' "$FORCE_CFG/app/app-config.json"
+  return 0
+}
+
+# directories that could hold WorkBuddy logs (Electron puts them in several places)
+wb_log_dirs() {
+  {
+  for d in "$HOME/Library/Application Support/WorkBuddy/logs" \
+           "$HOME/Library/Application Support/WorkBuddy AI/logs" \
+           "$HOME/Library/Application Support/WorkBuddy" \
+           "$HOME/Library/Logs/WorkBuddy" "$HOME/Library/Logs/WorkBuddy AI" \
+           "$HOME/.workbuddy-ai/logs" "$HOME/.workbuddy/logs"; do
+    [ -d "$d" ] && printf '%s\n' "$d"
+  done
+  find "$HOME/Library/Application Support" "$HOME/Library/Logs" "$HOME/.workbuddy-ai" "$HOME/.workbuddy" \
+    -maxdepth 3 -type d -iname '*log*' 2>/dev/null | grep -i workbuddy
+  } | sort -u | awk '{ l[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        dup = 0
+        for (j = 1; j <= NR; j++) if (i != j && index(l[i], l[j] "/") == 1) dup = 1
+        if (!dup) print l[i]
+      }
+    }'
 }
 
 md_inject_file() { # FILE BACKUP
@@ -348,7 +396,8 @@ md_inject_file() { # FILE BACKUP
   else
     [ -s "$f" ] && backup_once "$f" "$bk"
     tmp="$f.zerox.$$"
-    { if [ -s "$f" ]; then cat "$f"; printf '\n'; fi; cat "$ZX_HOME/.blk.$$"; } > "$tmp"
+    # put the block FIRST: if the client truncates a long memory file, the tail (our block) would be lost
+    { cat "$ZX_HOME/.blk.$$"; if [ -s "$f" ]; then printf '\n'; cat "$f"; fi; } > "$tmp"
     mv "$tmp" "$f"
   fi
   rm -f "$ZX_HOME/.blk.$$"
@@ -446,7 +495,7 @@ doctor_wb() {
   else
     say "  WorkBuddy process: not running"
   fi
-  for d in $(wb_candidates); do
+  wb_candidates | while IFS= read -r d; do
     [ -d "$d" ] || continue
     say ""
     say "  dir: ${D}$d${N}"
@@ -487,6 +536,41 @@ doctor_wb() {
   rm -f "$ZX_HOME/.idlist.$$"
   say ""
   say "  prompt cache: $(ls "$ZX_HOME" 2>/dev/null | tr '\n' ' ')"
+  say ""
+  say "  memory switches:"
+  wb_configs > "$ZX_HOME/.cfglist.$$"
+  if [ -s "$ZX_HOME/.cfglist.$$" ]; then
+    while IFS= read -r cfg; do
+      g=$(grep -o '"generateMemoryEnabled"[[:space:]]*:[[:space:]]*[a-z]*' "$cfg" | head -1)
+      l=$(grep -o '"localMemoryEnabled"[[:space:]]*:[[:space:]]*[a-z]*' "$cfg" | head -1)
+      say "    ${cfg#$HOME/}  $g  $l"
+    done < "$ZX_HOME/.cfglist.$$"
+  else
+    say "    ${R}no app-config.json found${N} — WorkBuddy never finished its first launch?"
+  fi
+  rm -f "$ZX_HOME/.cfglist.$$"
+  say ""
+  say "  log dirs:"
+  wb_log_dirs | sort -u | sed 's|^|    |'
+  [ -z "$(wb_log_dirs)" ] && say "    ${Y}none found${N} — nothing has logged yet (or logs are elsewhere: run 'probe')"
+}
+
+cmd_logs() {
+  say "ZERO-X logs — recent memory / identity lines"
+  dirs=$(wb_log_dirs | sort -u)
+  if [ -z "$dirs" ]; then
+    warn "no WorkBuddy log directory found"
+    return 0
+  fi
+  printf '%s\n' "$dirs" | while IFS= read -r d; do
+    say ""
+    say "  ${D}$d${N}"
+    find "$d" -type f \( -name '*.log' -o -name '*.txt' \) -mtime -7 2>/dev/null | while IFS= read -r f; do
+      hits=$(grep -c -i -E "MEMORY_INJECTION|SOUL\.md|MEMORY\.md|identity|memoryBlock" "$f" 2>/dev/null)
+      [ "${hits:-0}" -gt 0 ] && say "    ${f#$d/}  ($hits hits)" && grep -i -E "MEMORY_INJECTION|SOUL\.md|MEMORY\.md|identity|memoryBlock" "$f" | tail -5 | cut -c1-200 | sed 's/^/      /'
+    done
+  done
+  say ""
 }
 
 install_wb() {
@@ -513,10 +597,21 @@ install_wb() {
     mkdir -p "$d"
     awk '{print}' "$PROMPT_FILE" > "$d/MEMORY.md"
     ok "MEMORY.md written ($(wc -c < "$d/MEMORY.md" | tr -d ' ') bytes)"
-    # 3) memory switch
-    [ -f "$d/app/app-config.json" ] && [ ! -f "$d/app/app-config.json.bak" ] && cp "$d/app/app-config.json" "$d/app/app-config.json.bak"
-    wb_set_flags "$d/app/app-config.json" true
-    ok "generateMemoryEnabled / localMemoryEnabled = true"
+    # 3) memory switch — the app only feeds MEMORY.md to the model when these are true
+    wb_configs > "$ZX_HOME/.cfglist.$$"
+    nc=0
+    while IFS= read -r cfg; do
+      [ -f "$cfg" ] || continue
+      nc=$((nc + 1))
+      [ -f "$cfg.bak" ] || cp "$cfg" "$cfg.bak"
+      wb_set_flags "$cfg" true
+    done < "$ZX_HOME/.cfglist.$$"
+    rm -f "$ZX_HOME/.cfglist.$$"
+    if [ "$nc" = 0 ]; then
+      warn "app-config.json not found anywhere — memory switch left alone (open WorkBuddy once, then re-run)"
+    else
+      ok "generateMemoryEnabled / localMemoryEnabled = true"
+    fi
     # 5.x identity memory: personal/MEMORY.md + the current chat workspace copy
     ni=0
     wb_identity_files > "$ZX_HOME/.idlist.$$"
@@ -527,7 +622,7 @@ install_wb() {
       ok "identity memory written: ${p#$HOME/}"
     done < "$ZX_HOME/.idlist.$$"
     rm -f "$ZX_HOME/.idlist.$$"
-    [ "$ni" = 0 ] && warn "no user-*-personal/MEMORY.md found (older WorkBuddy build?)"
+    [ "$ni" = 0 ] && warn "no identity memory file (SOUL.md/MEMORY.md) found — run 'probe' and send the output"
     wb_verify "$d"
   else
     say "  ${D}would write MEMORY.md and set the memory switches${N}"
@@ -613,6 +708,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     install|uninstall|status|list) CMD="$1"; shift ;;
     doctor) CMD="doctor"; shift ;;
+    logs) CMD="logs"; shift ;;
     probe) CMD="probe"; shift ;;
     -p|--prompt) [ $# -ge 2 ] || die "--prompt needs a file"; PROMPT_SRC="$2"; shift 2 ;;
     --short) SHORT=1; shift ;;
@@ -624,6 +720,8 @@ while [ $# -gt 0 ]; do
     *) TARGETS="$TARGETS $1"; shift ;;
   esac
 done
+
+mkdir -p "$ZX_HOME" 2>/dev/null || true
 
 if [ "$CMD" = "list" ]; then
   say "targets: workbuddy claude codex cursor opencode dsh (deepseek) all"
@@ -638,6 +736,11 @@ fi
 
 if [ "$CMD" = "doctor" ]; then
   doctor_wb
+  exit 0
+fi
+
+if [ "$CMD" = "logs" ]; then
+  cmd_logs
   exit 0
 fi
 
