@@ -128,6 +128,21 @@ curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh | sh -s lo
 ပြပေးတယ်။ `no app-config.json found` ပြရင် WorkBuddy ကို တစ်ခါဖွင့်ပြီး ပိတ်၊ ပြီးမှ
 `install workbuddy` ပြန် run ပါ။
 
+### Chat တစ်ခုပဲရပြီး ကျန်တဲ့ chat အသစ်တွေမှာ မပေါ်တော့ရင် — `guard`
+
+WorkBuddy က chat အသစ်စတိုင်း (ဒါမှမဟုတ် app ပိတ်တိုင်း) `personal/` ဖိုင်တွေကို
+account (cloud) ကနေ ပြန်ရေးချတယ်။ ဒါကြောင့် ပထမ chat မှာ ရပြီး နောက်တွေမှာ
+ပြန်ပျက်သွားတာ ဖြစ်တတ်တယ်။ ဖြေရှင်းချက်က `guard` —
+
+```sh
+curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh | sh -s guard
+```
+
+- **launchd agent** တစ်ခု တပ်ပေးတယ် — ၂၀ စက္ကန့်တစ်ခါ block ကို ပြန်ထည့်ပေးတယ် (WorkBuddy ကို မပိတ်ဘူး)
+- တွဲပြီး **`--lock`** သုံးတယ် — `chflags uchg` နဲ့ ဖိုင်ကို မလှုပ်ရှားနိုင်အောင် ချထားလို့ app က ပြန်မရေးနိုင်တော့ဘူး
+- ရပ်ချင်ရင် — `... | sh -s unguard` (lock တွေကို `uninstall workbuddy` က ရှင်းပေးတယ်)
+- ဘယ် chat ရဲ့ workspace မှာ block ပါ/မပါ ကြည့်ချင်ရင် — `... | sh -s doctor` ရဲ့ `chat workspaces` အပိုင်း
+
 ## သတိထားရမယ့် အချက်
 
 - **Website က UI ပုံစံတူပဲ။** Browser ကနေ သင့်စက်ထဲ ဘာမှ ရေးလို့မရဘူး။ Site ပေါ်က «ထိုးသွင်းရန်» ခလုတ်က drawer ဖွင့်ပြီး command ပြတာပဲ။ တကယ်ထည့်တာက Terminal ထဲက `zerox-mac.sh` (Windows ဆိုရင် `.ps1`) ပါ။
