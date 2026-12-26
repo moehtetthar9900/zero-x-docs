@@ -86,3 +86,59 @@ WorkBuddy အတွက် — `memory/<uid>_memory.md` ကို `.bak-inject` �
 - **မဖြစ်ကြည့်ချင်ရင်** — `-n` ထည့်ပြီး dry-run လုပ်ကြည့်ပါ: `sh ~/zerox-mac.sh -n install all`
 - **Windows-only target နှစ်ခု** — `zcode` နဲ့ `doubao` ကို macOS မှာ မရေးထားဘူး (Doubao က CDP debug port နဲ့ cloud memory ကို သုံးတာမို့ Windows tool နဲ့ပဲ ရတယ်)။
 - **Backup တွေ ဘယ်မှာ ရှိလဲ** — `~/.zerox-mac/backups/` နဲ့ target ဖိုင်ဘေးက `.bak` / `.bak-inject` ဖိုင်တွေ။
+
+---
+
+# Windows မှာ ZERO-X ကို ဘယ်လိုသုံးမလဲ
+
+Windows အတွက်လည်း **`zerox-win.ps1`** ကို ရေးထားတယ်။ Repo ကို clone လုပ်စရာမလို၊ PowerShell execution policy ကို ပြင်စရာမလို၊ admin လည်း မလိုဘူး။
+
+## ၁။ တစ်ကြောင်းတည်း (အလွယ်ဆုံး)
+
+PowerShell (စာနှိပ်ရတဲ့ ကွက်လပ်) ကို ဖွင့်ပြီး ဒီတစ်ကြောင်းကို paste လုပ်ပါ —
+
+```powershell
+irm https://moehtetthar9900.github.io/zero-x-docs/zerox-win.ps1 | iex
+```
+
+Script က သွင်းထားတဲ့ client တွေကို ရှာပြီး prompt block ကို ရေးထည့်ပေးတယ်။ မရှိတဲ့ client ကို ကျော်သွားတယ်။
+
+## ၂။ နှစ်ချက်နှိပ်ရုံနဲ့ (double-click)
+
+| ဖိုင် | လုပ်တာလုပ် |
+|---|---|
+| `ZERO-X-Install.bat` | နှစ်ချက်နှိပ်လိုက်ရင် ထည့်ပေးတယ် |
+| `ZERO-X-Uninstall.bat` | နှစ်ချက်နှိပ်လိုက်ရင် ပြန်ဖြုတ်ပေးတယ် |
+
+နှစ်ခုလုံးကို site ရဲ့ ပထမစာမျက်နှာကနေ download လုပ်လို့ရတယ်။
+
+## ၃။ Command တွေ
+
+```powershell
+.\zerox-win.ps1                        # install all
+.\zerox-win.ps1 install workbuddy      # တစ်ခုတည်း
+.\zerox-win.ps1 uninstall all          # ပြန်ဖြုတ်
+.\zerox-win.ps1 status                 # ဘာတွေ ထည့်ထားလဲ
+.\zerox-win.ps1 -DryRun install all    # ဘာလုပ်မလဲ အရင်ကြည့်
+```
+
+`-ConfigDir "C:\Users\you\.workbuddy"` နဲ့ WorkBuddy ဖိုင်တွဲကို ကိုယ်တိုင်သတ်မှတ်လို့ရတယ်၊ `-Prompt .\my.md` နဲ့ ကိုယ်ပိုင် prompt ထည့်လို့ရတယ်။
+
+## ၄။ ဘယ်နေရာတွေမှာ ရေးသလဲ
+
+| Target | ဖိုင် |
+|---|---|
+| claude | `%USERPROFILE%\.claude\CLAUDE.md` |
+| codex | `%USERPROFILE%\.codex\AGENTS.md` |
+| cursor | `%USERPROFILE%\.cursor\rules\ZERO-X注入.mdc` |
+| opencode | `%USERPROFILE%\.config\opencode\AGENTS.md` |
+| dsh | `%USERPROFILE%\.dsh\AGENTS.md` |
+| workbuddy | `%USERPROFILE%\.workbuddy` (သို့မဟုတ် `.workbuddy-ai`) |
+
+Backup တွေက `%USERPROFILE%\.zerox\backup\` နဲ့ target ဖိုင်ဘေးက `.bak` / `.bak-inject` ဖိုင်တွေမှာ ရှိတယ်။
+
+## သတိထားရမယ့် အချက်
+
+- **Windows Defender / SmartScreen** က `.bat` ဖိုင်ကို သတိပေးလာနိုင်တယ် — "More info → Run anyway" နှိပ်ပါ။ Script ထဲမှာ ဘာမှ ဝှက်ထားတာမရှိဘူး၊ ဖွင့်ကြည့်လို့ရတယ်။
+- **WorkBuddy ကို ဖွင့်ထားရင်** ဖိုင်ကို ပိတ်ထားတတ်တယ် — WorkBuddy ကို ပိတ်ပြီးမှ run ပါ။
+- **ZCode / Doubao** ကို ဒီ script မှာ မထည့်ထားဘူး — မူရင်း repo ရဲ့ `install.ps1` / Doubao tool တွေပဲ သုံးလို့ရတယ်။
