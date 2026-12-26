@@ -112,10 +112,21 @@ curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh | sh -s do
 
 ### WorkBuddy 5.x (identity memory)
 
-ဗားရှင်း 5.x (app 5.13.x) က memory ကို `~/.workbuddy-ai/user-<uid>-personal/` ထဲက
+ဗားရှင်း 5.x (app 5.13.x) က memory ကို **`~/.workbuddy-ai-user-<uid>/personal/`** ထဲက
 `SOUL.md` / `IDENTITY.md` / `USER.md` / `MEMORY.md` ကနေ ဖတ်တယ် (စကားပြောအသစ်တိုင်း
 `~/WorkBuddy AI/<time>/` ထဲကို ကော်ပီထုတ်တယ်)။ Script က အဲဒီ `MEMORY.md` နဲ့ `SOUL.md`
-နှစ်ခုလုံးထဲကို block ထည့်ပေးတယ်၊ `uninstall` က ပြန်ဖျက်ပေးတယ်။
+နှစ်ခုလုံးထဲကို — chat workspace ကော်ပီတွေအပါအဝင် — block ကို **ထိပ်ဆုံးမှာ** ထည့်ပေးတယ်
+(ဖိုင်ရှည်ရင် အောက်ပိုင်း ဖြတ်ခံရလို့ပါ)၊ `uninstall` က ပြန်ဖျက်ပေးတယ်။
+
+Log ထဲမှာ memory တကယ်ထည့်မထည့် စစ်ချင်ရင် —
+
+```sh
+curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh | sh -s logs
+```
+
+`doctor` ရဲ့ အောက်ဆုံးမှာ memory switch တွေ ဘယ်ဖိုင်မှာ ရှိလဲ၊ log ဖိုလ်ဒါတွေ ဘယ်မှာရှိလဲ
+ပြပေးတယ်။ `no app-config.json found` ပြရင် WorkBuddy ကို တစ်ခါဖွင့်ပြီး ပိတ်၊ ပြီးမှ
+`install workbuddy` ပြန် run ပါ။
 
 ## သတိထားရမယ့် အချက်
 
