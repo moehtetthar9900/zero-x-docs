@@ -131,6 +131,49 @@ function Set-MdTarget([string]$t) {
   }
 }
 
+function Set-MdFileBlock([string]$f, [string]$block) {
+  $old = Read-Text $f
+  $re = '(?s)<!--\s*' + [regex]::Escape($BEGIN) + '.*?' + [regex]::Escape($END) + '\s*-->'
+  if ($old -match $re) {
+    $new = [regex]::Replace($old, $re, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $block })
+    Write-Text $f ($new.TrimEnd() + "`n")
+    return 'updated'
+  }
+  if ($old.Trim().Length -gt 0) {
+    $bak = Join-Path $HOME_DIR ("backup/wb-id-" + [Math]::Abs($f.GetHashCode()) + ".bak")
+    if (-not (Test-Path -LiteralPath $bak)) {
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $bak) | Out-Null
+      Copy-Item -LiteralPath $f -Destination $bak -Force
+    }
+    Write-Text $f ($old.TrimEnd() + "`n`n" + $block + "`n")
+    return 'appended'
+  }
+  Write-Text $f ($block + "`n")
+  return 'written'
+}
+
+function Get-WbIdentityFiles {
+  $out = @()
+  foreach ($root in @((Join-Path $env:USERPROFILE '.workbuddy-ai'), (Join-Path $env:USERPROFILE '.workbuddy'))) {
+    if (Test-Path -LiteralPath $root) {
+      foreach ($nm in @('MEMORY.md', 'SOUL.md')) {
+        $out += @(Get-ChildItem -Path (Join-Path $root ("user-*-personal\" + $nm)) -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+      }
+    }
+  }
+  $wsRoot = Join-Path $env:USERPROFILE 'WorkBuddy AI'
+  if (Test-Path -LiteralPath $wsRoot) {
+    $ws = Get-ChildItem -LiteralPath $wsRoot -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($ws) {
+      foreach ($nm in @('MEMORY.md', 'SOUL.md')) {
+        $m = Join-Path $ws.FullName $nm
+        if (Test-Path -LiteralPath $m) { $out += $m }
+      }
+    }
+  }
+  return $out
+}
+
 function Remove-MdTarget([string]$t) {
   $f = Get-TargetPath $t
   if (-not $f) { Die "unknown target: $t" }
@@ -246,6 +289,16 @@ function Install-Wb {
   } else { Say '   would write MEMORY.md and set the memory switches' }
   Set-WbFlags (Join-Path $d 'app/app-config.json') $true
 
+  $block = Get-Block 'short-workbuddy.md' $ptext
+  $ni = 0
+  foreach ($f in @(Get-WbIdentityFiles)) {
+    if (-not (Test-Path -LiteralPath $f)) { continue }
+    if (-not $DryRun) { $r = Set-MdFileBlock $f $block }
+    $ni++
+    Ok ("identity memory " + $(if ($DryRun) { 'would be written: ' } else { $r + ': ' }) + $f)
+  }
+  if ($ni -eq 0) { Warn 'no user-*-personal\MEMORY.md found (older WorkBuddy build?)' }
+
   if (-not $DryRun) {
     $cfg = Join-Path $d 'app/app-config.json'
     if (Test-Path -LiteralPath $cfg) {
@@ -286,6 +339,15 @@ function Uninstall-Wb {
     if (-not $DryRun) { Copy-Item -LiteralPath $cfgBak -Destination $cfg -Force; Remove-Item -LiteralPath $cfgBak -Force }
     Ok 'app-config.json restored'
   } else { Set-WbFlags $cfg $false }
+  foreach ($f in @(Get-WbIdentityFiles)) {
+    if (-not (Test-Path -LiteralPath $f)) { continue }
+    $t = Read-Text $f
+    $re = '(?s)<!--\s*' + [regex]::Escape($BEGIN) + '.*?' + [regex]::Escape($END) + '\s*-->'
+    if ($t -match $re) {
+      if (-not $DryRun) { Write-Text $f ([regex]::Replace($t, $re, '').TrimEnd() + "`n") }
+      Ok ("identity memory cleaned: " + $f)
+    }
+  }
 }
 
 # ---------------------------------------------------------------- status
