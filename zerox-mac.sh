@@ -56,6 +56,7 @@ Commands
   uninstall [targets]   remove the block, restore the original file from backup
   status                show every target: found / injected / backup
   doctor                WorkBuddy deep check: archive, switches, timestamps
+  probe                 full report: app version, ~/.workbuddy-ai tree, workspace files
   list                  list supported targets and where they write
 
 Targets
@@ -345,6 +346,58 @@ wb_verify() { # config-dir — read back what we wrote and say it out loud
   return 0
 }
 
+probe_wb() {
+  echo "== ZERO-X probe =="
+  echo "date: $(date '+%Y-%m-%d %H:%M:%S')  user: $USER"
+  echo ""
+  echo "-- app bundle"
+  for a in "/Applications/WorkBuddy.app" "/Applications/WorkBuddy AI.app" "$HOME/Applications/WorkBuddy.app" "$HOME/Applications/WorkBuddy AI.app"; do
+    [ -d "$a" ] && { echo "app: $a"; /usr/bin/defaults read "$a/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null | sed 's/^/version: /'; break; }
+  done
+  echo ""
+  echo "-- ~/.workbuddy-ai (depth 2)"
+  ls -la "$HOME/.workbuddy-ai" 2>/dev/null
+  for sub in "$HOME/.workbuddy-ai"/*/; do
+    [ -d "$sub" ] || continue
+    echo "  [$sub]"
+    ls -la "$sub" 2>/dev/null | head -12
+  done
+  echo ""
+  echo "-- newest workspace"
+  ws=$(ls -dt "$HOME/WorkBuddy AI"/*/ 2>/dev/null | head -1)
+  echo "workspace: ${ws:-none}"
+  if [ -n "$ws" ]; then
+    ls -la "$ws" 2>/dev/null | head -20
+    for f in SOUL.md IDENTITY.md USER.md MEMORY.md BOOTSTRAP.md AGENTS.md; do
+      if [ -f "$ws$f" ]; then
+        echo "  --- $f ($(wc -c < "$ws$f" | tr -d ' ') bytes)"
+        head -6 "$ws$f" 2>/dev/null | sed 's/^/      /'
+      fi
+    done
+  fi
+  echo ""
+  echo "-- where do the template files come from?"
+  app=$(ls -d "/Applications/WorkBuddy"*.app "$HOME/Applications/WorkBuddy"*.app 2>/dev/null | head -1)
+  if [ -n "$app" ]; then
+    asar="$app/Contents/Resources/app.asar"
+    if [ -f "$asar" ]; then
+      echo "asar: $asar"
+      LC_ALL=C strings "$asar" 2>/dev/null | grep -n "SOUL\.md" | head -8
+      LC_ALL=C strings "$asar" 2>/dev/null | grep -o "[A-Za-z0-9_./-]*identity[A-Za-z0-9_./-]*" | sort -u | head -10
+    else
+      echo "no app.asar at $asar"
+      ls "$app/Contents/Resources" 2>/dev/null | head
+    fi
+  fi
+  echo ""
+  echo "-- our files"
+  for f in "$HOME/.workbuddy-ai/MEMORY.md" "$HOME/.workbuddy-ai/app/app-config.json"; do
+    [ -f "$f" ] && echo "$f  $(wc -c < "$f" | tr -d ' ')B"
+  done
+  ls -la "$HOME/.workbuddy-ai/memory" 2>/dev/null
+  echo "== end =="
+}
+
 doctor_wb() {
   say "${Y}ZERO-X doctor${N} — what WorkBuddy will actually read"
   if [ -n "$(wb_pids)" ]; then
@@ -489,6 +542,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     install|uninstall|status|list) CMD="$1"; shift ;;
     doctor) CMD="doctor"; shift ;;
+    probe) CMD="probe"; shift ;;
     -p|--prompt) [ $# -ge 2 ] || die "--prompt needs a file"; PROMPT_SRC="$2"; shift 2 ;;
     --short) SHORT=1; shift ;;
     --config-dir) [ $# -ge 2 ] || die "--config-dir needs a path"; FORCE_CFG="$2"; shift 2 ;;
@@ -513,6 +567,11 @@ fi
 
 if [ "$CMD" = "doctor" ]; then
   doctor_wb
+  exit 0
+fi
+
+if [ "$CMD" = "probe" ]; then
+  probe_wb
   exit 0
 fi
 
