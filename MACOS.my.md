@@ -110,6 +110,13 @@ curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh | sh -s do
 
 `MISSING` ဒါမှမဟုတ် `false` ပြရင် WorkBuddy ကို ပိတ်ပြီး `install workbuddy` ပြန်လုပ်ပါ။
 
+### WorkBuddy 5.x (identity memory)
+
+ဗားရှင်း 5.x (app 5.13.x) က memory ကို `~/.workbuddy-ai/user-<uid>-personal/` ထဲက
+`SOUL.md` / `IDENTITY.md` / `USER.md` / `MEMORY.md` ကနေ ဖတ်တယ် (စကားပြောအသစ်တိုင်း
+`~/WorkBuddy AI/<time>/` ထဲကို ကော်ပီထုတ်တယ်)။ Script က အဲဒီ `MEMORY.md` နဲ့ `SOUL.md`
+နှစ်ခုလုံးထဲကို block ထည့်ပေးတယ်၊ `uninstall` က ပြန်ဖျက်ပေးတယ်။
+
 ## သတိထားရမယ့် အချက်
 
 - **Website က UI ပုံစံတူပဲ။** Browser ကနေ သင့်စက်ထဲ ဘာမှ ရေးလို့မရဘူး။ Site ပေါ်က «ထိုးသွင်းရန်» ခလုတ်က drawer ဖွင့်ပြီး command ပြတာပဲ။ တကယ်ထည့်တာက Terminal ထဲက `zerox-mac.sh` (Windows ဆိုရင် `.ps1`) ပါ။
