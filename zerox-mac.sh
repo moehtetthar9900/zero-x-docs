@@ -321,6 +321,47 @@ wb_set_flags() { # app-config.json true|false
   sed -E "s/(\"generateMemoryEnabled\"[[:space:]]*:[[:space:]]*)(true|false)/\1$val/; s/(\"localMemoryEnabled\"[[:space:]]*:[[:space:]]*)(true|false)/\1$val/" "$cfg" > "$tmp" && mv "$tmp" "$cfg"
 }
 
+# ---- WorkBuddy 5.x identity memory (user-<uid>-personal/MEMORY.md) ----
+# Newer builds read the per-account "personal" folder (SOUL/IDENTITY/USER/MEMORY) and copy it
+# into every new chat workspace; the old <configDir>/MEMORY.md is no longer what the model sees.
+
+wb_identity_files() {
+  for base in "$(wb_dir 2>/dev/null)" "$HOME/.workbuddy-ai" "$HOME/.workbuddy"; do
+    [ -n "$base" ] || continue
+    for p in "$base"/user-*-personal/MEMORY.md "$base"/user-*-personal/SOUL.md; do
+      [ -f "$p" ] && printf '%s\n' "$p"
+    done
+  done | sort -u
+  ws=$(ls -dt "$HOME/WorkBuddy AI"/*/ 2>/dev/null | head -1)
+  if [ -n "$ws" ]; then
+    for f in "${ws}MEMORY.md" "${ws}SOUL.md"; do [ -f "$f" ] && printf '%s\n' "$f"; done
+  fi
+}
+
+md_inject_file() { # FILE BACKUP
+  f="$1"; bk="$2"
+  [ -f "$f" ] || return 0
+  if [ "$DRY" = 1 ]; then say "  ${D}would write $f${N}"; return 0; fi
+  make_block "$PROMPT_FILE" > "$ZX_HOME/.blk.$$"
+  if grep -q "$BEGIN_RE" "$f" 2>/dev/null; then
+    tmp="$f.zerox.$$"; splice_block "$f" "$ZX_HOME/.blk.$$" > "$tmp" && mv "$tmp" "$f"
+  else
+    [ -s "$f" ] && backup_once "$f" "$bk"
+    tmp="$f.zerox.$$"
+    { if [ -s "$f" ]; then cat "$f"; printf '\n'; fi; cat "$ZX_HOME/.blk.$$"; } > "$tmp"
+    mv "$tmp" "$f"
+  fi
+  rm -f "$ZX_HOME/.blk.$$"
+}
+
+md_strip_file() { # FILE
+  f="$1"
+  [ -f "$f" ] || return 0
+  grep -q "$BEGIN_RE" "$f" 2>/dev/null || return 0
+  if [ "$DRY" = 1 ]; then say "  ${D}would clean $f${N}"; return 0; fi
+  tmp="$f.zerox.$$"; strip_block "$f" > "$tmp" && mv "$tmp" "$f"
+}
+
 wb_verify() { # config-dir — read back what we wrote and say it out loud
   d="$1"
   bad=0
@@ -433,6 +474,18 @@ doctor_wb() {
     fi
   done
   say ""
+  say "  identity memory (WorkBuddy 5.x):"
+  wb_identity_files > "$ZX_HOME/.idlist.$$"
+  while IFS= read -r p; do
+    [ -f "$p" ] || continue
+    if grep -q "$BEGIN_RE" "$p" 2>/dev/null; then
+      say "    ${G}injected${N}  ${p#$HOME/}  ($(wc -c < "$p" | tr -d ' ')B)"
+    else
+      say "    ${Y}clean${N}     ${p#$HOME/}  ($(wc -c < "$p" | tr -d ' ')B)"
+    fi
+  done < "$ZX_HOME/.idlist.$$"
+  rm -f "$ZX_HOME/.idlist.$$"
+  say ""
   say "  prompt cache: $(ls "$ZX_HOME" 2>/dev/null | tr '\n' ' ')"
 }
 
@@ -464,6 +517,17 @@ install_wb() {
     [ -f "$d/app/app-config.json" ] && [ ! -f "$d/app/app-config.json.bak" ] && cp "$d/app/app-config.json" "$d/app/app-config.json.bak"
     wb_set_flags "$d/app/app-config.json" true
     ok "generateMemoryEnabled / localMemoryEnabled = true"
+    # 5.x identity memory: personal/MEMORY.md + the current chat workspace copy
+    ni=0
+    wb_identity_files > "$ZX_HOME/.idlist.$$"
+    while IFS= read -r p; do
+      [ -f "$p" ] || continue
+      md_inject_file "$p" "$BAK_DIR/wb-id-$(printf '%s' "$p" | cksum | awk '{print $1}').bak"
+      ni=$((ni + 1))
+      ok "identity memory written: ${p#$HOME/}"
+    done < "$ZX_HOME/.idlist.$$"
+    rm -f "$ZX_HOME/.idlist.$$"
+    [ "$ni" = 0 ] && warn "no user-*-personal/MEMORY.md found (older WorkBuddy build?)"
     wb_verify "$d"
   else
     say "  ${D}would write MEMORY.md and set the memory switches${N}"
@@ -495,6 +559,13 @@ uninstall_wb() {
   else
     wb_set_flags "$d/app/app-config.json" false
   fi
+  wb_identity_files > "$ZX_HOME/.idlist.$$"
+  while IFS= read -r p; do
+    [ -f "$p" ] || continue
+    md_strip_file "$p"
+    ok "cleaned ${p#$HOME/}"
+  done < "$ZX_HOME/.idlist.$$"
+  rm -f "$ZX_HOME/.idlist.$$"
 }
 
 # ---------------------------------------------------------------- status
