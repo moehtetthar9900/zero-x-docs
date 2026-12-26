@@ -105,14 +105,14 @@ t_label() {
 # ---------------------------------------------------------------- prompt file
 
 ensure_prompt() {
-  # $1 = target (used to pick the short prompt)
+  # $1 = target, $2 = 1 to force the short prompt (WorkBuddy memory block is capped at 10k chars)
   if [ -n "$PROMPT_SRC" ]; then
     [ -f "$PROMPT_SRC" ] || die "prompt file not found: $PROMPT_SRC"
     PROMPT_FILE="$PROMPT_SRC"
     return 0
   fi
   mkdir -p "$ZX_HOME" || die "cannot create $ZX_HOME"
-  if [ "$SHORT" = 1 ]; then
+  if [ "$SHORT" = 1 ] || [ "$2" = 1 ]; then
     if [ "$1" = "workbuddy" ]; then
       PROMPT_FILE="$ZX_HOME/short-workbuddy.md"; url="$SHORT_URL"
     else
@@ -284,7 +284,7 @@ wb_set_flags() { # app-config.json true|false
 
 install_wb() {
   d=$(wb_dir) || { [ "$TOLERANT" = 1 ] && { warn "workbuddy not found — skipped (open WorkBuddy once, then re-run)"; return 0; }; die "WorkBuddy config dir not found — open WorkBuddy once, or pass --config-dir DIR"; }
-  ensure_prompt workbuddy
+  ensure_prompt workbuddy 1
   say "→ workbuddy  ${D}$d${N}"
 
   # 1) account-level cloud memory archive
