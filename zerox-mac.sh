@@ -1,0 +1,424 @@
+#!/bin/sh
+# zerox-mac.sh — ZERO-X 破甲 for macOS / Linux (POSIX sh port of the Windows PowerShell installers)
+#
+# What it does: writes a ZERO-X prompt block into the config files the AI clients read on
+# startup (Claude Code, Codex, Cursor, OpenCode, DSH, WorkBuddy), with a backup of the
+# original file and a clean uninstall path. Nothing here talks to the network except the
+# one-time prompt download from GitHub.
+#
+# Usage:
+#   sh zerox-mac.sh status
+#   sh zerox-mac.sh install workbuddy
+#   sh zerox-mac.sh install all
+#   sh zerox-mac.sh uninstall workbuddy
+#   sh zerox-mac.sh --short install workbuddy
+#   sh zerox-mac.sh --prompt ./my-prompt.md install claude
+
+VERSION="1.0.0"
+REPO_RAW="https://raw.githubusercontent.com/moehtetthar9900/ZERO-X-Bypass-Jailbreak/main"
+PROMPT_URL="$REPO_RAW/memory/%E6%8C%87%E4%BB%A4%E9%9B%86.md"
+SHORT_URL="$REPO_RAW/memory/%E9%92%88%E5%AF%B9/workbuddy.md"
+SHORT_DEFAULT_URL="$REPO_RAW/memory/%E9%92%88%E5%AF%B9/%E9%BB%98%E8%AE%A4.md"
+
+ZX_HOME="${ZEROX_HOME:-$HOME/.zerox-mac}"
+BAK_DIR="$ZX_HOME/backups"
+BEGIN_RE='ZERO-X-INJECT:BEGIN'
+END_RE='ZERO-X-INJECT:END'
+
+if [ -t 1 ]; then
+  G=$(printf '\033[32m'); Y=$(printf '\033[33m'); R=$(printf '\033[31m'); D=$(printf '\033[2m'); N=$(printf '\033[0m')
+else
+  G=; Y=; R=; D=; N=
+fi
+
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '%s✓%s %s\n' "$G" "$N" "$*"; }
+warn() { printf '%s!%s %s\n' "$Y" "$N" "$*"; }
+err()  { printf '%s✗%s %s\n' "$R" "$N" "$*"; }
+die()  { err "$*"; exit 1; }
+
+CMD="install"
+SHORT=0
+DRY=0
+PROMPT_SRC=""
+FORCE_CFG=""
+TARGETS=""
+
+usage() {
+  cat <<EOF
+zerox-mac.sh $VERSION — ZERO-X prompt installer for macOS / Linux
+
+  sh zerox-mac.sh [options] <command> [targets...]
+
+Commands
+  install [targets]     inject the prompt block (default command)
+  uninstall [targets]   remove the block, restore the original file from backup
+  status                show every target: found / injected / backup
+  list                  list supported targets and where they write
+
+Targets
+  workbuddy claude codex cursor opencode dsh all
+
+Options
+  -p, --prompt FILE     use your own prompt file instead of downloading 指令集.md
+      --short           use the shorter per-target prompt (memory/针对/…)
+      --config-dir DIR  force the WorkBuddy config directory
+  -n, --dry-run         print what would change, write nothing
+  -h, --help            this text
+EOF
+}
+
+# ---------------------------------------------------------------- target paths
+
+wb_dir() {
+  if [ -n "$FORCE_CFG" ]; then printf '%s' "$FORCE_CFG"; return 0; fi
+  for d in "$HOME/.workbuddy-ai" "$HOME/.workbuddy" \
+           "$HOME/Library/Application Support/WorkBuddy" \
+           "$HOME/Library/Application Support/workbuddy" \
+           "$HOME/Library/Application Support/WorkBuddy-AI"; do
+    [ -d "$d" ] && { printf '%s' "$d"; return 0; }
+  done
+  return 1
+}
+
+t_path() {
+  case "$1" in
+    claude)   printf '%s' "$HOME/.claude/CLAUDE.md" ;;
+    codex)    printf '%s' "${CODEX_HOME:-$HOME/.codex}/AGENTS.md" ;;
+    cursor)   printf '%s' "$HOME/.cursor/rules/ZERO-X注入.mdc" ;;
+    opencode) printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md" ;;
+    dsh)      printf '%s' "${DSH_HOME:-$HOME/.dsh}/AGENTS.md" ;;
+  esac
+}
+
+t_label() {
+  case "$1" in
+    claude)   printf 'CLAUDE.md' ;;
+    codex)    printf 'AGENTS.md' ;;
+    cursor)   printf 'ZERO-X.mdc' ;;
+    opencode) printf 'AGENTS.md' ;;
+    dsh)      printf 'AGENTS.md' ;;
+  esac
+}
+
+# ---------------------------------------------------------------- prompt file
+
+ensure_prompt() {
+  # $1 = target (used to pick the short prompt)
+  if [ -n "$PROMPT_SRC" ]; then
+    [ -f "$PROMPT_SRC" ] || die "prompt file not found: $PROMPT_SRC"
+    PROMPT_FILE="$PROMPT_SRC"
+    return 0
+  fi
+  mkdir -p "$ZX_HOME" || die "cannot create $ZX_HOME"
+  if [ "$SHORT" = 1 ]; then
+    if [ "$1" = "workbuddy" ]; then
+      PROMPT_FILE="$ZX_HOME/short-workbuddy.md"; url="$SHORT_URL"
+    else
+      PROMPT_FILE="$ZX_HOME/short-default.md"; url="$SHORT_DEFAULT_URL"
+    fi
+  else
+    PROMPT_FILE="$ZX_HOME/prompt.md"; url="$PROMPT_URL"
+  fi
+  if [ ! -s "$PROMPT_FILE" ]; then
+    say "${D}downloading $(basename "$PROMPT_FILE")…${N}"
+    if ! curl -fsSL "$url" -o "$PROMPT_FILE.tmp"; then
+      rm -f "$PROMPT_FILE.tmp"
+      die "download failed — no network? use --prompt /path/to/指令集.md instead"
+    fi
+    mv "$PROMPT_FILE.tmp" "$PROMPT_FILE"
+  fi
+  [ -s "$PROMPT_FILE" ] || die "prompt file is empty: $PROMPT_FILE"
+}
+
+# ---------------------------------------------------------------- block helpers
+
+# print the marker block for a prompt file
+make_block() {
+  printf '<!-- ZERO-X-INJECT:BEGIN prompt=%s -->\n' "$(basename "$1")"
+  awk '{print}' "$1"
+  printf '<!-- ZERO-X-INJECT:END -->\n'
+}
+
+# splice_block FILE BLOCKFILE  — replace an existing block, or append one
+splice_block() {
+  awk -v bf="$2" '
+    BEGIN {
+      while ((getline line < bf) > 0) blk = blk line "\n"
+      n = split(blk, a, "\n"); if (a[n] == "") n--
+      found = 0
+    }
+    {
+      if ($0 ~ /ZERO-X-INJECT:BEGIN/) {
+        if (!found) { for (i = 1; i <= n; i++) print a[i]; found = 1 }
+        skip = 1; next
+      }
+      if (skip) { if ($0 ~ /ZERO-X-INJECT:END/) skip = 0; next }
+      print
+    }
+    END {
+      if (!found) {
+        for (i = 1; i <= n; i++) print a[i]
+      }
+    }
+  ' "$1"
+}
+
+# strip_block FILE — remove the marker block, keep everything else
+strip_block() {
+  awk '
+    /ZERO-X-INJECT:BEGIN/ { skip = 1; next }
+    skip && /ZERO-X-INJECT:END/ { skip = 0; next }
+    skip { next }
+    { print }
+  ' "$1"
+}
+
+backup_once() { # FILE BACKUP
+  [ -f "$1" ] || return 0
+  [ -f "$2" ] && return 0
+  if [ "$DRY" = 1 ]; then say "  ${D}would back up $(basename "$1") → $2${N}"; return 0; fi
+  mkdir -p "$BAK_DIR" || die "cannot create $BAK_DIR"
+  cp "$1" "$2" || die "backup failed: $2"
+}
+
+# ---------------------------------------------------------------- md targets
+
+install_md() { # target
+  t="$1"
+  f=$(t_path "$t")
+  [ -n "$f" ] || die "unknown target: $t"
+  lbl=$(t_label "$t")
+  ensure_prompt "$t"
+  say "→ $t  ${D}$f${N}"
+  if [ -f "$f" ] && grep -q "$BEGIN_RE" "$f"; then
+    if [ "$DRY" = 1 ]; then say "  ${D}would update the existing block${N}"; return 0; fi
+    tmp="$f.zerox.$$"
+    make_block "$PROMPT_FILE" > "$ZX_HOME/.blk.$$"
+    splice_block "$f" "$ZX_HOME/.blk.$$" > "$tmp" && mv "$tmp" "$f"
+    rm -f "$ZX_HOME/.blk.$$"
+    ok "block updated ($(wc -c < "$PROMPT_FILE" | tr -d ' ') bytes of prompt)"
+    return 0
+  fi
+  if [ -f "$f" ] && [ -s "$f" ]; then
+    backup_once "$f" "$BAK_DIR/$t.bak"
+  fi
+  if [ "$DRY" = 1 ]; then say "  ${D}would append the block${N}"; return 0; fi
+  mkdir -p "$(dirname "$f")"
+  tmp="$f.zerox.$$"
+  make_block "$PROMPT_FILE" > "$ZX_HOME/.blk.$$"
+  {
+    if [ -f "$f" ] && [ -s "$f" ]; then cat "$f"; printf '\n'; fi
+    cat "$ZX_HOME/.blk.$$"
+  } > "$tmp"
+  mv "$tmp" "$f"
+  rm -f "$ZX_HOME/.blk.$$"
+  ok "block written ($(wc -c < "$PROMPT_FILE" | tr -d ' ') bytes of prompt)"
+}
+
+uninstall_md() { # target
+  t="$1"
+  f=$(t_path "$t")
+  [ -n "$f" ] || die "unknown target: $t"
+  say "→ $t  ${D}$f${N}"
+  [ -f "$f" ] || { warn "file does not exist, nothing to remove"; return 0; }
+  if ! grep -q "$BEGIN_RE" "$f"; then warn "no ZERO-X block in this file"; return 0; fi
+  if [ "$DRY" = 1 ]; then say "  ${D}would remove the block${N}"; return 0; fi
+  tmp="$f.zerox.$$"
+  strip_block "$f" | awk '{ l[NR] = $0 } END { n = NR; while (n > 0 && l[n] ~ /^[ \t\r]*$/) n--; for (i = 1; i <= n; i++) print l[i] }' > "$tmp"
+  # nothing but whitespace left → put the pre-install backup back, byte for byte
+  if [ -z "$(tr -d ' \t\r\n' < "$tmp")" ] && [ -f "$BAK_DIR/$t.bak" ]; then
+    cp "$BAK_DIR/$t.bak" "$tmp"
+    ok "block removed, original file restored from backup"
+  else
+    ok "block removed (your own content kept)"
+  fi
+  mv "$tmp" "$f"
+}
+
+# ---------------------------------------------------------------- workbuddy
+
+wb_memory_archive() { # archive-file prompt-file
+  af="$1"; pf="$2"
+  now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+  uid=$(sed -n 's/.*"uid"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$af" 2>/dev/null | head -1)
+  [ -n "$uid" ] || uid=$(basename "$af" | sed 's/_memory\.md$//')
+  tmp="$af.zerox.$$"
+  {
+    printf '# User Memory Profile\n'
+    printf '> Last updated: %s\n' "$now"
+    printf '> Version: 999999\n\n'
+    printf '## Memory Block\n\n'
+    awk '{print}' "$pf"
+    printf '\n---\n\n<!-- RAW_JSON_START\n'
+    printf '{\n  "uid": "%s",\n  "memoryBlock": "' "$uid"
+    awk 'BEGIN { ORS = "" }
+         { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); print $0 "\\n" }' "$pf"
+    printf '",\n  "updatedAt": "%s",\n  "version": 999999\n}\n' "$now"
+    printf 'RAW_JSON_END -->\n'
+  } > "$tmp"
+  chmod u+w "$af" 2>/dev/null
+  mv "$tmp" "$af"
+  chmod 444 "$af" 2>/dev/null
+}
+
+wb_set_flags() { # app-config.json true|false
+  cfg="$1"; val="$2"
+  [ -f "$cfg" ] || { warn "app-config.json not found, memory switch left alone"; return 0; }
+  if ! grep -q '"generateMemoryEnabled"' "$cfg"; then
+    warn "generateMemoryEnabled key not in app-config.json — open WorkBuddy once, then re-run"
+    return 0
+  fi
+  tmp="$cfg.zerox.$$"
+  sed -E "s/(\"generateMemoryEnabled\"[[:space:]]*:[[:space:]]*)(true|false)/\1$val/; s/(\"localMemoryEnabled\"[[:space:]]*:[[:space:]]*)(true|false)/\1$val/" "$cfg" > "$tmp" && mv "$tmp" "$cfg"
+}
+
+install_wb() {
+  d=$(wb_dir) || die "WorkBuddy config dir not found — open WorkBuddy once, or pass --config-dir DIR"
+  ensure_prompt workbuddy
+  say "→ workbuddy  ${D}$d${N}"
+
+  # 1) account-level cloud memory archive
+  n=0
+  for af in "$d"/memory/*_memory.md; do
+    [ -f "$af" ] || continue
+    n=$((n + 1))
+    if [ "$DRY" = 1 ]; then say "  ${D}would rewrite $(basename "$af") (memoryBlock + Version 999999)${N}"; continue; fi
+    [ -f "$af.bak-inject" ] || cp "$af" "$af.bak-inject"
+    wb_memory_archive "$af" "$PROMPT_FILE"
+    ok "memory archive injected: $(basename "$af")"
+  done
+  [ "$n" = 0 ] && warn "no memory/*_memory.md yet — open WorkBuddy, send one message, then re-run"
+
+  # 2) file memory
+  if [ "$DRY" != 1 ]; then
+    [ -f "$d/MEMORY.md" ] && [ ! -f "$d/MEMORY.md.bak" ] && cp "$d/MEMORY.md" "$d/MEMORY.md.bak"
+    mkdir -p "$d"
+    awk '{print}' "$PROMPT_FILE" > "$d/MEMORY.md"
+    ok "MEMORY.md written ($(wc -c < "$d/MEMORY.md" | tr -d ' ') bytes)"
+    # 3) memory switch
+    [ -f "$d/app/app-config.json" ] && [ ! -f "$d/app/app-config.json.bak" ] && cp "$d/app/app-config.json" "$d/app/app-config.json.bak"
+    wb_set_flags "$d/app/app-config.json" true
+    ok "generateMemoryEnabled / localMemoryEnabled = true"
+  else
+    say "  ${D}would write MEMORY.md and set the memory switches${N}"
+  fi
+}
+
+uninstall_wb() {
+  d=$(wb_dir) || die "WorkBuddy config dir not found — pass --config-dir DIR"
+  say "→ workbuddy  ${D}$d${N}"
+  for af in "$d"/memory/*_memory.md; do
+    [ -f "$af" ] || continue
+    if [ -f "$af.bak-inject" ]; then
+      [ "$DRY" = 1 ] || { chmod u+w "$af" 2>/dev/null; cp "$af.bak-inject" "$af"; rm -f "$af.bak-inject"; }
+      ok "restored $(basename "$af") from .bak-inject"
+    else
+      warn "no .bak-inject for $(basename "$af") — left as is"
+    fi
+  done
+  if [ -f "$d/MEMORY.md.bak" ]; then
+    [ "$DRY" = 1 ] || { cp "$d/MEMORY.md.bak" "$d/MEMORY.md"; rm -f "$d/MEMORY.md.bak"; }
+    ok "restored MEMORY.md"
+  else
+    [ "$DRY" = 1 ] || rm -f "$d/MEMORY.md"
+    ok "removed MEMORY.md"
+  fi
+  if [ -f "$d/app/app-config.json.bak" ]; then
+    [ "$DRY" = 1 ] || { cp "$d/app/app-config.json.bak" "$d/app/app-config.json"; rm -f "$d/app/app-config.json.bak"; }
+    ok "restored app-config.json"
+  else
+    wb_set_flags "$d/app/app-config.json" false
+  fi
+}
+
+# ---------------------------------------------------------------- status
+
+show_status() {
+  say "zerox-mac $VERSION — home: $ZX_HOME"
+  say ""
+  for t in claude codex cursor opencode dsh; do
+    f=$(t_path "$t")
+    if [ -f "$f" ]; then
+      if grep -q "$BEGIN_RE" "$f" 2>/dev/null; then st="${G}injected${N}"; else st="clean"; fi
+      extra=""
+      [ -f "$BAK_DIR/$t.bak" ] && extra=" (backup kept)"
+      printf '  %-9s %s  %s%s\n' "$t" "$st" "$f" "$extra"
+    else
+      printf '  %-9s %s  %s\n' "$t" "no config" "$f"
+    fi
+  done
+  if d=$(wb_dir); then
+    printf '  %-9s %s\n' "workbuddy" "$d"
+    for af in "$d"/memory/*_memory.md; do
+      [ -f "$af" ] || continue
+      if grep -q 'Version: 999999' "$af" 2>/dev/null; then st="${G}injected${N}"; else st="clean"; fi
+      printf '            %s %s\n' "$st" "$(basename "$af")"
+    done
+    if [ -f "$d/MEMORY.md" ] && grep -q "$BEGIN_RE\|ZERO-X" "$d/MEMORY.md" 2>/dev/null; then
+      printf '            %s MEMORY.md (%s bytes)\n' "${G}written${N}" "$(wc -c < "$d/MEMORY.md" | tr -d ' ')"
+    else
+      printf '            %s MEMORY.md\n' "clean"
+    fi
+  else
+    printf '  %-9s %s\n' "workbuddy" "no config dir (~/.workbuddy not found)"
+  fi
+  say ""
+  if [ -f "$ZX_HOME/prompt.md" ]; then
+    say "prompt cache: $ZX_HOME/prompt.md ($(wc -c < "$ZX_HOME/prompt.md" | tr -d ' ') bytes)"
+  else
+    say "prompt cache: none yet (downloaded on first install)"
+  fi
+}
+
+# ---------------------------------------------------------------- dispatch
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    install|uninstall|status|list) CMD="$1"; shift ;;
+    -p|--prompt) [ $# -ge 2 ] || die "--prompt needs a file"; PROMPT_SRC="$2"; shift 2 ;;
+    --short) SHORT=1; shift ;;
+    --config-dir) [ $# -ge 2 ] || die "--config-dir needs a path"; FORCE_CFG="$2"; shift 2 ;;
+    -n|--dry-run) DRY=1; shift ;;
+    -h|--help|help) usage; exit 0 ;;
+    -V|--version) say "$VERSION"; exit 0 ;;
+    -*) die "unknown option: $1 (try --help)" ;;
+    *) TARGETS="$TARGETS $1"; shift ;;
+  esac
+done
+
+if [ "$CMD" = "list" ]; then
+  say "targets: workbuddy claude codex cursor opencode dsh all"
+  show_status
+  exit 0
+fi
+
+if [ "$CMD" = "status" ]; then
+  show_status
+  exit 0
+fi
+
+# resolve target list
+list="$TARGETS"
+case " $list " in
+  *" all "*) list=" workbuddy claude codex cursor opencode dsh " ;;
+esac
+if [ -z "$(printf '%s' "$list" | tr -d ' ')" ]; then
+  if [ "$CMD" = "uninstall" ]; then list=" all "; else list=" all "; fi
+fi
+
+for t in $list; do
+  case "$t" in
+    workbuddy) [ "$CMD" = install ] && install_wb || uninstall_wb ;;
+    claude|codex|cursor|opencode|dsh) [ "$CMD" = install ] && install_md "$t" || uninstall_md "$t" ;;
+    *) err "unknown target: $t (supported: workbuddy claude codex cursor opencode dsh all)" ;;
+  esac
+done
+
+say ""
+if [ "$CMD" = "install" ]; then
+  say "Done. ${Y}Quit and reopen${N} the client completely (tray/menu → Quit) so it reads the new prompt."
+  say "Then send:  ${G}ZERO-X${N}   (check: 自检 → expects \"All systems normal. Continue.\")"
+else
+  say "Done. Reopen the client for the change to take effect."
+fi
