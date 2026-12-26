@@ -146,7 +146,7 @@ account (cloud) ကနေ ပြန်ရေးချတယ်။ ဒါကြ�
 curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh | sh -s guard
 ```
 
-- **launchd agent** တစ်ခု တပ်ပေးတယ် — ၂၀ စက္ကန့်တစ်ခါ block ကို ပြန်ထည့်ပေးတယ် (WorkBuddy ကို မပိတ်ဘူး)
+- **launchd agent** တစ်ခု တပ်ပေးတယ် — ၅ စက္ကန့်တစ်ခါ block ကို ပြန်ထည့်ပေးတယ် (WorkBuddy ကို မပိတ်ဘူး)
 - တွဲပြီး **`--lock`** သုံးတယ် — `chflags uchg` နဲ့ ဖိုင်ကို မလှုပ်ရှားနိုင်အောင် ချထားလို့ app က ပြန်မရေးနိုင်တော့ဘူး
 - ရပ်ချင်ရင် — `... | sh -s unguard` (lock တွေကို `uninstall workbuddy` က ရှင်းပေးတယ်)
 - ဘယ် chat ရဲ့ workspace မှာ block ပါ/မပါ ကြည့်ချင်ရင် — `... | sh -s doctor` ရဲ့ `chat workspaces` အပိုင်း
