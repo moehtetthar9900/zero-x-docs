@@ -287,6 +287,7 @@ $TOLERANT = $false
 $expanded = @()
 foreach ($t in $list) {
   if ($t -eq 'all') { $TOLERANT = $true; $expanded += @('workbuddy', 'claude', 'codex', 'cursor', 'opencode', 'dsh') }
+  elseif ($t -in @('deepseek', 'deepseek-harness', 'ds')) { $expanded += 'dsh' }
   else { $expanded += $t }
 }
 $list = $expanded
@@ -297,7 +298,7 @@ foreach ($t in $list) {
   if ($t -eq 'workbuddy') {
     if ($Command -eq 'install') { Install-Wb } else { Uninstall-Wb }
   } else {
-    if (-not (Get-TargetPath $t)) { Die "unknown target: $t (supported: workbuddy claude codex cursor opencode dsh all)" }
+    if (-not (Get-TargetPath $t)) { Die "unknown target: $t (supported: workbuddy claude codex cursor opencode dsh / deepseek, all)" }
     if ($Command -eq 'install') { Set-MdTarget $t } else { Remove-MdTarget $t }
   }
 }
