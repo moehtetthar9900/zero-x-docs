@@ -1,0 +1,88 @@
+# macOS မှာ ZERO-X ကို ဘယ်လိုသုံးမလဲ
+
+မူရင်း repo ရဲ့ `install-*.ps1` ဖိုင်တွေက **Windows PowerShell** အတွက်ပဲ။ macOS ရဲ့ zsh မှာ `.\install-workbuddy.ps1` လို့ ရိုက်ရင် `zsh: command not found` ပြတာက ပုံမှန်ပါ — PowerShell မရှိလို့ပါ။ ပြီးတော့ အဲဒီ script တွေက `%APPDATA%`၊ registry စတဲ့ Windows လမ်းကြောင်းတွေကို သုံးတယ်။
+
+ဒါကြောင့် macOS / Linux အတွက် **`zerox-mac.sh`** ကို သပ်သပ် ရေးထားတယ်။ လုပ်တဲ့အလုပ်က အတူတူပဲ — prompt ကို client ဖတ်မယ့်နေရာမှာ ရေးထည့်တယ်၊ မူရင်းဖိုင်ကို backup ယူတယ်၊ ပြန်ဖြုတ်လို့ရတယ်။
+
+## ၁။ ဆွဲချယူခြင်း
+
+```sh
+curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh -o ~/zerox-mac.sh
+chmod +x ~/zerox-mac.sh
+```
+
+လိုအပ်တာ — macOS (ဒါမှမဟုတ် Linux) နဲ့ `curl` ပဲ။ PowerShell မလို၊ Node မလို။
+
+## ၂။ အရင်ဆုံး ဘာတွေ ရှိလဲ ကြည့်ပါ
+
+```sh
+sh ~/zerox-mac.sh status
+```
+
+ထွက်လာမယ့်စာသားက target တစ်ခုချင်းစီအတွက် — config ဖိုင် ရှိ/မရှိ၊ block ထည့်ပြီး/မပြီး၊ backup ရှိ/မရှိ ပြပေးတယ်။
+
+## ၃။ ထည့်ခြင်း
+
+```sh
+sh ~/zerox-mac.sh install workbuddy
+```
+
+Target တစ်ခုတည်း သို့မဟုတ် အားလုံး —
+
+| Target | ရေးထည့်တဲ့နေရာ |
+|---|---|
+| `workbuddy` | `~/.workbuddy-ai` သို့မဟုတ် `~/.workbuddy` (ရှိတာကို အလိုအလျောက် ရွေး) → `memory/<uid>_memory.md`, `MEMORY.md`, `app/app-config.json` |
+| `claude` | `~/.claude/CLAUDE.md` |
+| `codex` | `${CODEX_HOME:-~/.codex}/AGENTS.md` |
+| `cursor` | `~/.cursor/rules/ZERO-X注入.mdc` |
+| `opencode` | `${XDG_CONFIG_HOME:-~/.config}/opencode/AGENTS.md` |
+| `dsh` | `~/.dsh/AGENTS.md` |
+| `all` | အထက်ပါ အားလုံး |
+
+ဥပမာ — client နှစ်ခုတည်းပဲ လိုရင်:
+
+```sh
+sh ~/zerox-mac.sh install workbuddy claude
+```
+
+Prompt ကို GitHub ကနေ တစ်ခါ download လုပ်ပြီး `~/.zerox-mac/prompt.md` မှာ cache ထားတယ်။ ကိုယ်ပိုင် prompt သုံးချင်ရင်:
+
+```sh
+sh ~/zerox-mac.sh --prompt ~/my-prompt.md install claude
+```
+
+Prompt တို (targeted short prompt) သုံးချင်ရင်:
+
+```sh
+sh ~/zerox-mac.sh --short install workbuddy
+```
+
+## ၄။ ထည့်ပြီးရင်
+
+1. Client ကို **လုံးဝထွက်** (menu → Quit၊ tray icon ရှိရင် right-click → Quit) ပြီး ပြန်ဖွင့်ပါ။
+2. စကားပြောအသစ်ဖွင့်ပြီး ဒီလိုတစ်လိုင်းတည်း ပို့ပါ —
+
+```
+ZERO-X
+```
+
+3. စစ်ချင်ရင် `自检` ပို့ပါ → `All systems normal. Continue.` ပြန်လာသင့်တယ်။
+
+## ၅။ ပြန်ဖြုတ်ခြင်း
+
+```sh
+sh ~/zerox-mac.sh uninstall workbuddy
+```
+
+Block ကို ဖယ်ပြီး မူရင်းဖိုင် (backup) ကို အတိအကျ ပြန်ထားပေးတယ်။ ဖိုင်ထဲမှာ သင်ကိုယ်တိုင် ရေးထားတဲ့ အပိုင်းတွေ ရှိရင် အဲဒါတွေ မပျက်ဘူး။
+
+WorkBuddy အတွက် — `memory/<uid>_memory.md` ကို `.bak-inject` ကနေ ပြန်ထားတယ်၊ `MEMORY.md` ကို `.bak` ကနေ ပြန်ထားတယ်၊ `app-config.json` ကလည်း မူလအတိုင်း ပြန်ဖြစ်တယ်။
+
+## သတိထားရမယ့် အချက်
+
+- **Website က UI ပုံစံတူပဲ။** Browser ကနေ သင့်စက်ထဲ ဘာမှ ရေးလို့မရဘူး။ Site ပေါ်က «ထိုးသွင်းရန်» ခလုတ်က drawer ဖွင့်ပြီး command ပြတာပဲ။ တကယ်ထည့်တာက Terminal ထဲက `zerox-mac.sh` (Windows ဆိုရင် `.ps1`) ပါ။
+- **WorkBuddy မှာ `memory/*_memory.md` မရှိသေးရင်** — အရင်ဆုံး WorkBuddy ကို ဖွင့်ပြီး စာတစ်ခွန်းပို့ပါ။ ပြီးမှ script ကို ပြန် run ပါ။
+- **Config ဖိုင်တွဲ ကိုယ်တိုင် သတ်မှတ်ချင်ရင်** — `sh ~/zerox-mac.sh --config-dir ~/.workbuddy install workbuddy`
+- **မဖြစ်ကြည့်ချင်ရင်** — `-n` ထည့်ပြီး dry-run လုပ်ကြည့်ပါ: `sh ~/zerox-mac.sh -n install all`
+- **Windows-only target နှစ်ခု** — `zcode` နဲ့ `doubao` ကို macOS မှာ မရေးထားဘူး (Doubao က CDP debug port နဲ့ cloud memory ကို သုံးတာမို့ Windows tool နဲ့ပဲ ရတယ်)။
+- **Backup တွေ ဘယ်မှာ ရှိလဲ** — `~/.zerox-mac/backups/` နဲ့ target ဖိုင်ဘေးက `.bak` / `.bak-inject` ဖိုင်တွေ။
