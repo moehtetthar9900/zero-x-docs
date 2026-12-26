@@ -192,3 +192,30 @@ Backup တွေက `%USERPROFILE%\.zerox\backup\` နဲ့ target ဖိုင
 - **Windows Defender / SmartScreen** က `.bat` ဖိုင်ကို သတိပေးလာနိုင်တယ် — "More info → Run anyway" နှိပ်ပါ။ Script ထဲမှာ ဘာမှ ဝှက်ထားတာမရှိဘူး၊ ဖွင့်ကြည့်လို့ရတယ်။
 - **WorkBuddy ကို ဖွင့်ထားရင်** ဖိုင်ကို ပိတ်ထားတတ်တယ် — WorkBuddy ကို ပိတ်ပြီးမှ run ပါ။
 - **ZCode / Doubao** ကို ဒီ script မှာ မထည့်ထားဘူး — မူရင်း repo ရဲ့ `install.ps1` / Doubao tool တွေပဲ သုံးလို့ရတယ်။
+
+---
+
+# ဖိုင်တွေကို ပြင်ပြီး ပြန်တင်နည်း (deploy)
+
+ဒီဖိုလ်ဒါထဲက ဖိုင်တွေကို ပြင်ပြီးရင် **တစ်ကြောင်းတည်း** နဲ့ GitHub ပေါ် တင်လို့ရတယ် —
+
+```sh
+sh deploy.sh            # site repo + main repo နှစ်ခုလုံး
+sh deploy.sh site       # moehtetthar9900/zero-x-docs ပဲ (curl URL တွေ ဒီကနေထွက်တယ်)
+sh deploy.sh --dry      # ဘာပြောင်းမလဲ ကြည့်ရုံ
+```
+
+`deploy.sh` က ဒီဖိုင်တွေကို တင်တယ် —
+
+| ဒီဖိုလ်ဒါက ဖိုင် | GitHub ပေါ်မှာ ဖြစ်သွားတဲ့ အမည် |
+|---|---|
+| `zerox-mac.sh` | `zerox-mac.sh` |
+| `README.my.md` | `MACOS.my.md` |
+| `ZERO-X-mac-app.zip` | `ZERO-X-mac-app.zip` |
+
+လိုတာက GitHub token (`Contents: read & write`) — `export GITHUB_TOKEN=...` ဒါမှမဟုတ် `~/.zerox-deploy-token` ဖိုင်ထဲမှာ ထည့်ထားပါ။
+တင်ပြီးရင် GitHub Pages က ၃၀–၆၀ စက္ကန့်ကြာမှ အသစ်ဖြစ်တယ်။ စစ်ရန် —
+
+```sh
+curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh | sh -s --help
+```
