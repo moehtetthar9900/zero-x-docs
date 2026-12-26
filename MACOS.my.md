@@ -93,6 +93,23 @@ WorkBuddy အတွက် — `memory/<uid>_memory.md` ကို `.bak-inject` �
 
 > **DeepSeek Harness** ကို `dsh` လို့ ခေါ်တယ် — `install dsh` ဒါမှမဟုတ် `install deepseek` (alias) နှစ်မျိုးလုံး ရတယ်။
 
+## WorkBuddy မှာ မဝင်ရင် — စစ်ဆေးနည်း
+
+အများဆုံးဖြစ်တတ်တဲ့အကြောင်းရင်း — **WorkBuddy ဖွင့်ထားတုန်း inject လုပ်လို့** WorkBuddy က ထွက်တဲ့အခါ သူ့ရဲ့ memory နဲ့ setting အဟောင်းကို ပြန်ရေးလိုက်တာ။ Script အသစ်က inject မလုပ်ခင် WorkBuddy ကို **အလိုလိုပိတ်**ပြီး ပြီးရင် ပြန်ဖွင့်ပေးတယ်။
+
+စစ်ချင်ရင် —
+
+```sh
+curl -fsSL https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh | sh -s doctor
+```
+
+ပြသင့်တာ —
+- `abc_memory.md  Version=999999  json=…B` နဲ့ `-> ZERO-X prompt: present`
+- `"generateMemoryEnabled":true  "localMemoryEnabled":true`
+- `MEMORY.md … ZERO-X: 5 hits`
+
+`MISSING` ဒါမှမဟုတ် `false` ပြရင် WorkBuddy ကို ပိတ်ပြီး `install workbuddy` ပြန်လုပ်ပါ။
+
 ## သတိထားရမယ့် အချက်
 
 - **Website က UI ပုံစံတူပဲ။** Browser ကနေ သင့်စက်ထဲ ဘာမှ ရေးလို့မရဘူး။ Site ပေါ်က «ထိုးသွင်းရန်» ခလုတ်က drawer ဖွင့်ပြီး command ပြတာပဲ။ တကယ်ထည့်တာက Terminal ထဲက `zerox-mac.sh` (Windows ဆိုရင် `.ps1`) ပါ။
