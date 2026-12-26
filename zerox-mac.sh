@@ -62,7 +62,7 @@ Commands
   status                show every target: found / injected / backup
   doctor                WorkBuddy deep check: archive, switches, workspaces, guard
   logs                  search WorkBuddy logs for memory/identity lines
-  guard                 (macOS) keep the block in place — re-inject every 20 s via launchd
+  guard                 (macOS) keep the block in place — re-inject every 5 s via launchd
   unguard               remove the guard agent
   probe                 full report: app version, ~/.workbuddy-ai tree, workspace files
   list                  list supported targets and where they write
@@ -525,7 +525,7 @@ probe_wb() {
 
 # WorkBuddy rewrites personal/* from the account (cloud) whenever a chat starts or the app
 # quits — which silently removes our block. The guard is a launchd agent that puts it back
-# every 20 seconds, without touching the running app.
+# every 5 seconds, without touching the running app.
 GUARD_LABEL="com.zerox.guard"
 guard_plist() { printf '%s/Library/LaunchAgents/%s.plist' "$HOME" "$GUARD_LABEL"; }
 
@@ -554,14 +554,14 @@ guard_wb() {
     <string>-c</string>
     <string>sh "$ZX_HOME/zerox-mac.sh" install workbuddy --no-stop --lock &gt; "$log" 2&gt;&amp;1</string>
   </array>
-  <key>StartInterval</key><integer>20</integer>
+  <key>StartInterval</key><integer>5</integer>
   <key>RunAtLoad</key><true/>
 </dict>
 </plist>
 EOF
   launchctl unload "$plist" 2>/dev/null
   if launchctl load -w "$plist" 2>/dev/null; then
-    ok "guard installed — the block is re-written every 20 s"
+    ok "guard installed — the block is re-written every 5 s"
     say "  ${D}$plist${N}"
     say "  ${D}stop it with: sh zerox-mac.sh unguard${N}"
   else
@@ -580,7 +580,7 @@ guard_status() {
   plist=$(guard_plist)
   if [ -f "$plist" ]; then
     if launchctl list 2>/dev/null | grep -q "$GUARD_LABEL"; then
-      say "  guard: ${G}active${N} (every 20 s)"
+      say "  guard: ${G}active${N} (every 5 s)"
     else
       say "  guard: ${Y}plist present but not loaded${N}"
     fi
