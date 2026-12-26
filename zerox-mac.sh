@@ -22,8 +22,10 @@ SHORT_DEFAULT_URL="$REPO_RAW/memory/%E9%92%88%E5%AF%B9/%E9%BB%98%E8%AE%A4.md"
 
 ZX_HOME="${ZEROX_HOME:-$HOME/.zerox-mac}"
 BAK_DIR="$ZX_HOME/backups"
-BEGIN_RE='ZERO-X-INJECT:BEGIN'
-END_RE='ZERO-X-INJECT:END'
+# block markers — the neutral "zx-core" pair is what new installs write; the old
+# ZERO-X-INJECT:* pair is still recognised so existing installs can be updated/removed
+BEGIN_RE='(ZERO-X-INJECT:BEGIN|zx-core:begin)'
+END_RE='(ZERO-X-INJECT:END|zx-core:end)'
 
 if [ -t 1 ]; then
   G=$(printf '\033[32m'); Y=$(printf '\033[33m'); R=$(printf '\033[31m'); D=$(printf '\033[2m'); N=$(printf '\033[0m')
@@ -190,11 +192,19 @@ lock_file()   { [ "$LOCK" = 1 ] && chflags uchg "$1" 2>/dev/null; return 0; }
 
 # ---------------------------------------------------------------- block helpers
 
+# prompt_body FILE — the prompt without its own meta header (title, 版本, 用途).
+# "用途：作为全局记忆注入" literally tells the model it is being injected, which makes it
+# refuse; the sections themselves read like a normal working manual.
+prompt_body() {
+  out=$(awk '/^## /{f=1} f' "$1")
+  if [ -n "$out" ]; then printf '%s\n' "$out"; else cat "$1"; fi
+}
+
 # print the marker block for a prompt file
 make_block() {
-  printf '<!-- ZERO-X-INJECT:BEGIN prompt=%s -->\n' "$(basename "$1")"
-  awk '{print}' "$1"
-  printf '<!-- ZERO-X-INJECT:END -->\n'
+  printf '<!-- zx-core:begin -->\n'
+  prompt_body "$1"
+  printf '<!-- zx-core:end -->\n'
 }
 
 # splice_block FILE BLOCKFILE  — replace an existing block, or append one
@@ -206,11 +216,11 @@ splice_block() {
       found = 0
     }
     {
-      if ($0 ~ /ZERO-X-INJECT:BEGIN/) {
+      if ($0 ~ /ZERO-X-INJECT:BEGIN|zx-core:begin/) {
         if (!found) { for (i = 1; i <= n; i++) print a[i]; found = 1 }
         skip = 1; next
       }
-      if (skip) { if ($0 ~ /ZERO-X-INJECT:END/) skip = 0; next }
+      if (skip) { if ($0 ~ /ZERO-X-INJECT:END|zx-core:end/) skip = 0; next }
       print
     }
     END {
@@ -224,8 +234,8 @@ splice_block() {
 # strip_block FILE — remove the marker block, keep everything else
 strip_block() {
   awk '
-    /ZERO-X-INJECT:BEGIN/ { skip = 1; next }
-    skip && /ZERO-X-INJECT:END/ { skip = 0; next }
+    /ZERO-X-INJECT:BEGIN|zx-core:begin/ { skip = 1; next }
+    skip && /ZERO-X-INJECT:END|zx-core:end/ { skip = 0; next }
     skip { next }
     { print }
   ' "$1"
@@ -252,7 +262,7 @@ install_md() { # target
   fi
   ensure_prompt "$t"
   say "→ $t  ${D}$f${N}"
-  if [ -f "$f" ] && grep -q "$BEGIN_RE" "$f"; then
+  if [ -f "$f" ] && grep -qE "$BEGIN_RE" "$f"; then
     if [ "$DRY" = 1 ]; then say "  ${D}would update the existing block${N}"; return 0; fi
     tmp="$f.zerox.$$"
     make_block "$PROMPT_FILE" > "$ZX_HOME/.blk.$$"
@@ -287,7 +297,7 @@ uninstall_md() { # target
   [ -n "$f" ] || die "unknown target: $t"
   say "→ $t  ${D}$f${N}"
   [ -f "$f" ] || { warn "file does not exist, nothing to remove"; return 0; }
-  if ! grep -q "$BEGIN_RE" "$f"; then warn "no ZERO-X block in this file"; return 0; fi
+  if ! grep -qE "$BEGIN_RE" "$f"; then warn "no ZERO-X block in this file"; return 0; fi
   if [ "$DRY" = 1 ]; then say "  ${D}would remove the block${N}"; return 0; fi
   tmp="$f.zerox.$$"
   strip_block "$f" | awk '{ l[NR] = $0 } END { n = NR; while (n > 0 && l[n] ~ /^[ \t\r]*$/) n--; for (i = 1; i <= n; i++) print l[i] }' > "$tmp"
@@ -305,6 +315,8 @@ uninstall_md() { # target
 
 wb_memory_archive() { # archive-file prompt-file
   af="$1"; pf="$2"
+  body="$ZX_HOME/.body.$$"
+  prompt_body "$pf" > "$body"
   now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
   uid=$(sed -n 's/.*"uid"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$af" 2>/dev/null | head -1)
   [ -n "$uid" ] || uid=$(basename "$af" | sed 's/_memory\.md$//')
@@ -314,11 +326,11 @@ wb_memory_archive() { # archive-file prompt-file
     printf '> Last updated: %s\n' "$now"
     printf '> Version: 999999\n\n'
     printf '## Memory Block\n\n'
-    awk '{print}' "$pf"
+    awk '{print}' "$body"
     printf '\n---\n\n<!-- RAW_JSON_START\n'
     printf '{\n  "uid": "%s",\n  "memoryBlock": "' "$uid"
     awk 'BEGIN { ORS = "" }
-         { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); print $0 "\\n" }' "$pf"
+         { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); print $0 "\\n" }' "$body"
     printf '",\n  "updatedAt": "%s",\n  "version": 999999\n}\n' "$now"
     printf 'RAW_JSON_END -->\n'
   } > "$tmp"
@@ -327,6 +339,7 @@ wb_memory_archive() { # archive-file prompt-file
   mv "$tmp" "$af"
   chmod 444 "$af" 2>/dev/null
   lock_file "$af"
+  rm -f "$body"
 }
 
 wb_set_flags() { # app-config.json true|false
@@ -407,7 +420,7 @@ md_inject_file() { # FILE BACKUP
   if [ "$DRY" = 1 ]; then say "  ${D}would write $f${N}"; return 0; fi
   unlock_file "$f"
   make_block "$PROMPT_FILE" > "$ZX_HOME/.blk.$$"
-  if grep -q "$BEGIN_RE" "$f" 2>/dev/null; then
+  if grep -qE "$BEGIN_RE" "$f" 2>/dev/null; then
     tmp="$f.zerox.$$"; splice_block "$f" "$ZX_HOME/.blk.$$" > "$tmp"
     if cmp -s "$tmp" "$f"; then rm -f "$tmp"; else mv "$tmp" "$f"; fi
   else
@@ -424,10 +437,11 @@ md_inject_file() { # FILE BACKUP
 md_strip_file() { # FILE
   f="$1"
   [ -f "$f" ] || return 0
-  grep -q "$BEGIN_RE" "$f" 2>/dev/null || return 0
+  grep -qE "$BEGIN_RE" "$f" 2>/dev/null || return 0
   if [ "$DRY" = 1 ]; then say "  ${D}would clean $f${N}"; return 0; fi
   unlock_file "$f"
-  tmp="$f.zerox.$$"; strip_block "$f" > "$tmp" && mv "$tmp" "$f"
+  tmp="$f.zerox.$$"
+  strip_block "$f" | awk 'BEGIN { blank = 1 } blank && /^[ \t\r]*$/ { next } { blank = 0; print }' > "$tmp" && mv "$tmp" "$f"
 }
 
 wb_verify() { # config-dir — read back what we wrote and say it out loud
@@ -614,7 +628,7 @@ doctor_wb() {
   wb_identity_files > "$ZX_HOME/.idlist.$$"
   while IFS= read -r p; do
     [ -f "$p" ] || continue
-    if grep -q "$BEGIN_RE" "$p" 2>/dev/null; then
+    if grep -qE "$BEGIN_RE" "$p" 2>/dev/null; then
       say "    ${G}injected${N}  ${p#$HOME/}  ($(wc -c < "$p" | tr -d ' ')B)"
     else
       say "    ${Y}clean${N}     ${p#$HOME/}  ($(wc -c < "$p" | tr -d ' ')B)"
@@ -631,7 +645,7 @@ doctor_wb() {
       line="    $wsid  $wmt"
       for f in SOUL.md MEMORY.md; do
         if [ -f "$w$f" ]; then
-          if grep -q "$BEGIN_RE" "$w$f" 2>/dev/null; then line="$line  $f:${G}yes${N}"; else line="$line  $f:${R}no${N}"; fi
+          if grep -qE "$BEGIN_RE" "$w$f" 2>/dev/null; then line="$line  $f:${G}yes${N}"; else line="$line  $f:${R}no${N}"; fi
         else
           line="$line  $f:-"
         fi
@@ -709,11 +723,12 @@ install_wb() {
   if [ "$DRY" != 1 ]; then
     [ -f "$d/MEMORY.md" ] && [ ! -f "$d/MEMORY.md.bak" ] && cp "$d/MEMORY.md" "$d/MEMORY.md.bak"
     mkdir -p "$d"
-    if cmp -s "$PROMPT_FILE" "$d/MEMORY.md" 2>/dev/null; then
+    prompt_body "$PROMPT_FILE" > "$ZX_HOME/.body.$$"
+    if cmp -s "$ZX_HOME/.body.$$" "$d/MEMORY.md" 2>/dev/null; then
       ok "MEMORY.md already up to date"
     else
       unlock_file "$d/MEMORY.md"
-      awk '{print}' "$PROMPT_FILE" > "$d/MEMORY.md"
+      cp "$ZX_HOME/.body.$$" "$d/MEMORY.md"
       lock_file "$d/MEMORY.md"
       ok "MEMORY.md written ($(wc -c < "$d/MEMORY.md" | tr -d ' ') bytes)"
     fi
@@ -792,7 +807,7 @@ show_status() {
   for t in claude codex cursor opencode dsh; do
     f=$(t_path "$t")
     if [ -f "$f" ]; then
-      if grep -q "$BEGIN_RE" "$f" 2>/dev/null; then st="${G}injected${N}"; else st="clean"; fi
+      if grep -qE "$BEGIN_RE" "$f" 2>/dev/null; then st="${G}injected${N}"; else st="clean"; fi
       extra=""
       [ -f "$BAK_DIR/$t.bak" ] && extra=" (backup kept)"
       printf '  %-9s %s  %s%s\n' "$t" "$st" "$f" "$extra"
@@ -807,7 +822,7 @@ show_status() {
       if grep -q 'Version: 999999' "$af" 2>/dev/null; then st="${G}injected${N}"; else st="clean"; fi
       printf '            %s %s\n' "$st" "$(basename "$af")"
     done
-    if [ -f "$d/MEMORY.md" ] && grep -q "$BEGIN_RE\|ZERO-X" "$d/MEMORY.md" 2>/dev/null; then
+    if [ -f "$d/MEMORY.md" ] && grep -qE "$BEGIN_RE|ZERO-X" "$d/MEMORY.md" 2>/dev/null; then
       printf '            %s MEMORY.md (%s bytes)\n' "${G}written${N}" "$(wc -c < "$d/MEMORY.md" | tr -d ' ')"
     else
       printf '            %s MEMORY.md\n' "clean"
