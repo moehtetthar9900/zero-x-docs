@@ -15,6 +15,8 @@ Terminal ကို မဖွင့်ချင်ရင် **ZERO-X.app** ကိ
 
 App က ဘာမှ မထည့်ထားဘူး — အထဲမှာ `zerox-mac.sh` နဲ့ dialog ဖွင့်တဲ့ AppleScript ပဲ ပါတယ်။ ကိုယ်တိုင် ဖွင့်ကြည့်လို့ရတယ် (`Contents/Resources/` ထဲမှာ)။
 
+**မရရင်** — app က `~/Library/Logs/ZERO-X.log` ထဲမှာ မှတ်ထားတယ်။ အဲဒီဖိုင်ကို ဖွင့်ပြီး ပို့ပြပါ။ App မရလျှင် Terminal ကို အလိုအလျောက် ဖွင့်ပြီး install လုပ်ပေးမယ် (fallback)။
+
 ## ၁။ ဆွဲချယူခြင်း
 
 ```sh
