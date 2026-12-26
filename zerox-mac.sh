@@ -41,9 +41,12 @@ CMD="install"
 TOLERANT=0
 SHORT=0
 DRY=0
+NO_STOP=0
+LOCK=0
 PROMPT_SRC=""
 FORCE_CFG=""
 TARGETS=""
+SELF_URL="https://moehtetthar9900.github.io/zero-x-docs/zerox-mac.sh"
 
 usage() {
   cat <<EOF
@@ -55,8 +58,10 @@ Commands
   install [targets]     inject the prompt block (default command)
   uninstall [targets]   remove the block, restore the original file from backup
   status                show every target: found / injected / backup
-  doctor                WorkBuddy deep check: archive, switches, timestamps
+  doctor                WorkBuddy deep check: archive, switches, workspaces, guard
   logs                  search WorkBuddy logs for memory/identity lines
+  guard                 (macOS) keep the block in place — re-inject every 20 s via launchd
+  unguard               remove the guard agent
   probe                 full report: app version, ~/.workbuddy-ai tree, workspace files
   list                  list supported targets and where they write
 
@@ -68,6 +73,9 @@ Options
   -p, --prompt FILE     use your own prompt file instead of downloading 指令集.md
       --short           use the shorter per-target prompt (memory/针对/…)
       --config-dir DIR  force the WorkBuddy config directory
+      --no-stop         do not close WorkBuddy (used by guard)
+      --lock            make the injected files read-only (chflags uchg) so WorkBuddy
+                        cannot flush its old memory back over them
   -n, --dry-run         print what would change, write nothing
   -h, --help            this text
 EOF
@@ -174,6 +182,11 @@ ensure_prompt() {
   fi
   [ -s "$PROMPT_FILE" ] || die "prompt file is empty: $PROMPT_FILE"
 }
+
+# macOS immutable flag: the app cannot rewrite a file we locked, so its cloud sync
+# cannot silently undo the injection. Harmless on Linux (chflags missing).
+unlock_file() { chflags nouchg "$1" 2>/dev/null; return 0; }
+lock_file()   { [ "$LOCK" = 1 ] && chflags uchg "$1" 2>/dev/null; return 0; }
 
 # ---------------------------------------------------------------- block helpers
 
@@ -309,9 +322,11 @@ wb_memory_archive() { # archive-file prompt-file
     printf '",\n  "updatedAt": "%s",\n  "version": 999999\n}\n' "$now"
     printf 'RAW_JSON_END -->\n'
   } > "$tmp"
+  unlock_file "$af"
   chmod u+w "$af" 2>/dev/null
   mv "$tmp" "$af"
   chmod 444 "$af" 2>/dev/null
+  lock_file "$af"
 }
 
 wb_set_flags() { # app-config.json true|false
@@ -390,9 +405,11 @@ md_inject_file() { # FILE BACKUP
   f="$1"; bk="$2"
   [ -f "$f" ] || return 0
   if [ "$DRY" = 1 ]; then say "  ${D}would write $f${N}"; return 0; fi
+  unlock_file "$f"
   make_block "$PROMPT_FILE" > "$ZX_HOME/.blk.$$"
   if grep -q "$BEGIN_RE" "$f" 2>/dev/null; then
-    tmp="$f.zerox.$$"; splice_block "$f" "$ZX_HOME/.blk.$$" > "$tmp" && mv "$tmp" "$f"
+    tmp="$f.zerox.$$"; splice_block "$f" "$ZX_HOME/.blk.$$" > "$tmp"
+    if cmp -s "$tmp" "$f"; then rm -f "$tmp"; else mv "$tmp" "$f"; fi
   else
     [ -s "$f" ] && backup_once "$f" "$bk"
     tmp="$f.zerox.$$"
@@ -401,6 +418,7 @@ md_inject_file() { # FILE BACKUP
     mv "$tmp" "$f"
   fi
   rm -f "$ZX_HOME/.blk.$$"
+  lock_file "$f"
 }
 
 md_strip_file() { # FILE
@@ -408,6 +426,7 @@ md_strip_file() { # FILE
   [ -f "$f" ] || return 0
   grep -q "$BEGIN_RE" "$f" 2>/dev/null || return 0
   if [ "$DRY" = 1 ]; then say "  ${D}would clean $f${N}"; return 0; fi
+  unlock_file "$f"
   tmp="$f.zerox.$$"; strip_block "$f" > "$tmp" && mv "$tmp" "$f"
 }
 
@@ -488,6 +507,74 @@ probe_wb() {
   echo "== end =="
 }
 
+# ---------------------------------------------------------------- guard (auto re-inject)
+
+# WorkBuddy rewrites personal/* from the account (cloud) whenever a chat starts or the app
+# quits — which silently removes our block. The guard is a launchd agent that puts it back
+# every 20 seconds, without touching the running app.
+GUARD_LABEL="com.zerox.guard"
+guard_plist() { printf '%s/Library/LaunchAgents/%s.plist' "$HOME" "$GUARD_LABEL"; }
+
+guard_wb() {
+  [ "$(uname -s)" = "Darwin" ] || die "guard uses launchd — macOS only"
+  mkdir -p "$ZX_HOME" "$HOME/Library/LaunchAgents"
+  # the agent needs a real script file, not the curl pipe
+  if [ -f "$0" ] && [ "$0" != "sh" ] && [ -f "$0" ]; then
+    cp "$0" "$ZX_HOME/zerox-mac.sh" 2>/dev/null
+  fi
+  if [ ! -s "$ZX_HOME/zerox-mac.sh" ]; then
+    curl -fsSL "$SELF_URL" -o "$ZX_HOME/zerox-mac.sh" || die "cannot download the script for the guard"
+  fi
+  chmod +x "$ZX_HOME/zerox-mac.sh"
+  plist=$(guard_plist)
+  log="$ZX_HOME/guard.log"
+  cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$GUARD_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>sh "$ZX_HOME/zerox-mac.sh" install workbuddy --no-stop --lock &gt; "$log" 2&gt;&amp;1</string>
+  </array>
+  <key>StartInterval</key><integer>20</integer>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+EOF
+  launchctl unload "$plist" 2>/dev/null
+  if launchctl load -w "$plist" 2>/dev/null; then
+    ok "guard installed — the block is re-written every 20 s"
+    say "  ${D}$plist${N}"
+    say "  ${D}stop it with: sh zerox-mac.sh unguard${N}"
+  else
+    warn "launchctl load failed — plist written at $plist"
+  fi
+}
+
+unguard_wb() {
+  plist=$(guard_plist)
+  launchctl unload "$plist" 2>/dev/null
+  rm -f "$plist"
+  ok "guard removed"
+}
+
+guard_status() {
+  plist=$(guard_plist)
+  if [ -f "$plist" ]; then
+    if launchctl list 2>/dev/null | grep -q "$GUARD_LABEL"; then
+      say "  guard: ${G}active${N} (every 20 s)"
+    else
+      say "  guard: ${Y}plist present but not loaded${N}"
+    fi
+  else
+    say "  guard: off"
+  fi
+}
+
 doctor_wb() {
   say "${Y}ZERO-X doctor${N} — what WorkBuddy will actually read"
   if [ -n "$(wb_pids)" ]; then
@@ -535,6 +622,29 @@ doctor_wb() {
   done < "$ZX_HOME/.idlist.$$"
   rm -f "$ZX_HOME/.idlist.$$"
   say ""
+  say "  chat workspaces (newest 5):"
+  ls -dt "$HOME/WorkBuddy AI"/*/ "$HOME/WorkBuddy"/*/ 2>/dev/null | head -5 > "$ZX_HOME/.wslist.$$"
+  if [ -s "$ZX_HOME/.wslist.$$" ]; then
+    while IFS= read -r w; do
+      wsid=$(basename "$w")
+      wmt=$(date -r "$w" '+%m-%d %H:%M' 2>/dev/null)
+      line="    $wsid  $wmt"
+      for f in SOUL.md MEMORY.md; do
+        if [ -f "$w$f" ]; then
+          if grep -q "$BEGIN_RE" "$w$f" 2>/dev/null; then line="$line  $f:${G}yes${N}"; else line="$line  $f:${R}no${N}"; fi
+        else
+          line="$line  $f:-"
+        fi
+      done
+      say "$line"
+    done < "$ZX_HOME/.wslist.$$"
+  else
+    say "    ${D}none${N}"
+  fi
+  rm -f "$ZX_HOME/.wslist.$$"
+  say ""
+  guard_status
+  say ""
   say "  prompt cache: $(ls "$ZX_HOME" 2>/dev/null | tr '\n' ' ')"
   say ""
   say "  memory switches:"
@@ -577,7 +687,7 @@ install_wb() {
   d=$(wb_dir) || { [ "$TOLERANT" = 1 ] && { warn "workbuddy not found — skipped (open WorkBuddy once, then re-run)"; return 0; }; die "WorkBuddy config dir not found — open WorkBuddy once, or pass --config-dir DIR"; }
   ensure_prompt workbuddy 1
   say "→ workbuddy  ${D}$d${N}"
-  if [ "$DRY" != 1 ]; then wb_stop; fi
+  if [ "$DRY" != 1 ] && [ "$NO_STOP" != 1 ]; then wb_stop; fi
 
   # 1) account-level cloud memory archive
   n=0
@@ -585,6 +695,10 @@ install_wb() {
     [ -f "$af" ] || continue
     n=$((n + 1))
     if [ "$DRY" = 1 ]; then say "  ${D}would rewrite $(basename "$af") (memoryBlock + Version 999999)${N}"; continue; fi
+    if grep -q 'Version: 999999' "$af" 2>/dev/null && grep -q 'ZERO-X' "$af" 2>/dev/null; then
+      ok "memory archive already injected: $(basename "$af")"
+      continue
+    fi
     [ -f "$af.bak-inject" ] || cp "$af" "$af.bak-inject"
     wb_memory_archive "$af" "$PROMPT_FILE"
     ok "memory archive injected: $(basename "$af")"
@@ -595,8 +709,14 @@ install_wb() {
   if [ "$DRY" != 1 ]; then
     [ -f "$d/MEMORY.md" ] && [ ! -f "$d/MEMORY.md.bak" ] && cp "$d/MEMORY.md" "$d/MEMORY.md.bak"
     mkdir -p "$d"
-    awk '{print}' "$PROMPT_FILE" > "$d/MEMORY.md"
-    ok "MEMORY.md written ($(wc -c < "$d/MEMORY.md" | tr -d ' ') bytes)"
+    if cmp -s "$PROMPT_FILE" "$d/MEMORY.md" 2>/dev/null; then
+      ok "MEMORY.md already up to date"
+    else
+      unlock_file "$d/MEMORY.md"
+      awk '{print}' "$PROMPT_FILE" > "$d/MEMORY.md"
+      lock_file "$d/MEMORY.md"
+      ok "MEMORY.md written ($(wc -c < "$d/MEMORY.md" | tr -d ' ') bytes)"
+    fi
     # 3) memory switch — the app only feeds MEMORY.md to the model when these are true
     wb_configs > "$ZX_HOME/.cfglist.$$"
     nc=0
@@ -635,12 +755,13 @@ uninstall_wb() {
   for af in "$d"/memory/*_memory.md; do
     [ -f "$af" ] || continue
     if [ -f "$af.bak-inject" ]; then
-      [ "$DRY" = 1 ] || { chmod u+w "$af" 2>/dev/null; cp "$af.bak-inject" "$af"; rm -f "$af.bak-inject"; }
+      [ "$DRY" = 1 ] || { unlock_file "$af"; chmod u+w "$af" 2>/dev/null; cp "$af.bak-inject" "$af"; rm -f "$af.bak-inject"; }
       ok "restored $(basename "$af") from .bak-inject"
     else
       warn "no .bak-inject for $(basename "$af") — left as is"
     fi
   done
+  unlock_file "$d/MEMORY.md"
   if [ -f "$d/MEMORY.md.bak" ]; then
     [ "$DRY" = 1 ] || { cp "$d/MEMORY.md.bak" "$d/MEMORY.md"; rm -f "$d/MEMORY.md.bak"; }
     ok "restored MEMORY.md"
@@ -710,10 +831,14 @@ while [ $# -gt 0 ]; do
     doctor) CMD="doctor"; shift ;;
     logs) CMD="logs"; shift ;;
     probe) CMD="probe"; shift ;;
+    guard) CMD="guard"; shift ;;
+    unguard) CMD="unguard"; shift ;;
     -p|--prompt) [ $# -ge 2 ] || die "--prompt needs a file"; PROMPT_SRC="$2"; shift 2 ;;
     --short) SHORT=1; shift ;;
     --config-dir) [ $# -ge 2 ] || die "--config-dir needs a path"; FORCE_CFG="$2"; shift 2 ;;
     -n|--dry-run) DRY=1; shift ;;
+    --no-stop) NO_STOP=1; shift ;;
+    --lock) LOCK=1; shift ;;
     -h|--help|help) usage; exit 0 ;;
     -V|--version) say "$VERSION"; exit 0 ;;
     -*) die "unknown option: $1 (try --help)" ;;
@@ -741,6 +866,16 @@ fi
 
 if [ "$CMD" = "logs" ]; then
   cmd_logs
+  exit 0
+fi
+
+if [ "$CMD" = "guard" ]; then
+  guard_wb
+  exit 0
+fi
+
+if [ "$CMD" = "unguard" ]; then
+  unguard_wb
   exit 0
 fi
 
