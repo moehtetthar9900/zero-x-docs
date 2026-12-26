@@ -38,6 +38,7 @@ err()  { printf '%s✗%s %s\n' "$R" "$N" "$*"; }
 die()  { err "$*"; exit 1; }
 
 CMD="install"
+TOLERANT=0
 SHORT=0
 DRY=0
 PROMPT_SRC=""
@@ -189,6 +190,10 @@ install_md() { # target
   f=$(t_path "$t")
   [ -n "$f" ] || die "unknown target: $t"
   lbl=$(t_label "$t")
+  if [ "$TOLERANT" = 1 ] && [ ! -d "$(dirname "$f")" ]; then
+    warn "$t not installed — skipped"
+    return 0
+  fi
   ensure_prompt "$t"
   say "→ $t  ${D}$f${N}"
   if [ -f "$f" ] && grep -q "$BEGIN_RE" "$f"; then
@@ -219,6 +224,10 @@ install_md() { # target
 uninstall_md() { # target
   t="$1"
   f=$(t_path "$t")
+  if [ "$TOLERANT" = 1 ] && [ ! -f "$f" ]; then
+    warn "$t not installed — skipped"
+    return 0
+  fi
   [ -n "$f" ] || die "unknown target: $t"
   say "→ $t  ${D}$f${N}"
   [ -f "$f" ] || { warn "file does not exist, nothing to remove"; return 0; }
@@ -274,7 +283,7 @@ wb_set_flags() { # app-config.json true|false
 }
 
 install_wb() {
-  d=$(wb_dir) || die "WorkBuddy config dir not found — open WorkBuddy once, or pass --config-dir DIR"
+  d=$(wb_dir) || { [ "$TOLERANT" = 1 ] && { warn "workbuddy not found — skipped (open WorkBuddy once, then re-run)"; return 0; }; die "WorkBuddy config dir not found — open WorkBuddy once, or pass --config-dir DIR"; }
   ensure_prompt workbuddy
   say "→ workbuddy  ${D}$d${N}"
 
@@ -306,7 +315,7 @@ install_wb() {
 }
 
 uninstall_wb() {
-  d=$(wb_dir) || die "WorkBuddy config dir not found — pass --config-dir DIR"
+  d=$(wb_dir) || { [ "$TOLERANT" = 1 ] && { warn "workbuddy not found — skipped"; return 0; }; die "WorkBuddy config dir not found — pass --config-dir DIR"; }
   say "→ workbuddy  ${D}$d${N}"
   for af in "$d"/memory/*_memory.md; do
     [ -f "$af" ] || continue
@@ -401,7 +410,7 @@ fi
 # resolve target list
 list="$TARGETS"
 case " $list " in
-  *" all "*) list=" workbuddy claude codex cursor opencode dsh " ;;
+  *" all "*) list=" workbuddy claude codex cursor opencode dsh "; TOLERANT=1 ;;
 esac
 if [ -z "$(printf '%s' "$list" | tr -d ' ')" ]; then
   if [ "$CMD" = "uninstall" ]; then list=" all "; else list=" all "; fi
