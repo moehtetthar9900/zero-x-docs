@@ -55,6 +55,7 @@ Commands
   install [targets]     inject the prompt block (default command)
   uninstall [targets]   remove the block, restore the original file from backup
   status                show every target: found / injected / backup
+  doctor                WorkBuddy deep check: archive, switches, timestamps
   list                  list supported targets and where they write
 
 Targets
@@ -72,15 +73,51 @@ EOF
 
 # ---------------------------------------------------------------- target paths
 
+wb_candidates() {
+  printf '%s\n' "$HOME/.workbuddy-ai" "$HOME/.workbuddy" \
+    "$HOME/Library/Application Support/WorkBuddy" \
+    "$HOME/Library/Application Support/workbuddy" \
+    "$HOME/Library/Application Support/WorkBuddy-AI"
+}
+
 wb_dir() {
   if [ -n "$FORCE_CFG" ]; then printf '%s' "$FORCE_CFG"; return 0; fi
-  for d in "$HOME/.workbuddy-ai" "$HOME/.workbuddy" \
-           "$HOME/Library/Application Support/WorkBuddy" \
-           "$HOME/Library/Application Support/workbuddy" \
-           "$HOME/Library/Application Support/WorkBuddy-AI"; do
+  # prefer a dir that really holds an account memory archive, then any dir with app-config.json
+  for d in $(wb_candidates); do
+    if [ -d "$d/memory" ] && ls "$d"/memory/*_memory.md >/dev/null 2>&1; then printf '%s' "$d"; return 0; fi
+  done
+  for d in $(wb_candidates); do
+    [ -f "$d/app/app-config.json" ] && { printf '%s' "$d"; return 0; }
+  done
+  for d in $(wb_candidates); do
     [ -d "$d" ] && { printf '%s' "$d"; return 0; }
   done
   return 1
+}
+
+# running WorkBuddy? (exact names only, so our own "install workbuddy" command never matches)
+wb_pids() {
+  ps ax -o pid=,command= 2>/dev/null | grep -E "WorkBuddy( AI)?\.app/Contents/MacOS/|WorkBuddyAI" | grep -v grep | awk '{print $1}'
+}
+
+wb_app_path() {
+  for a in "/Applications/WorkBuddy.app" "/Applications/WorkBuddy AI.app" "$HOME/Applications/WorkBuddy.app" "$HOME/Applications/WorkBuddy AI.app"; do
+    [ -d "$a" ] && { printf '%s' "$a"; return 0; }
+  done
+  return 1
+}
+
+wb_stop() { # stop the client so it cannot flush its old memory/settings over ours
+  pids=$(wb_pids)
+  [ -z "$pids" ] && return 0
+  say "  WorkBuddy is running — closing it first (it would otherwise write its old memory back)"
+  for pid in $pids; do kill "$pid" 2>/dev/null; done
+  i=0
+  while [ -n "$(wb_pids)" ] && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+  for pid in $(wb_pids); do kill -9 "$pid" 2>/dev/null; done
+  sleep 1
+  ZX_CLOSED_WB=1
+  ok "WorkBuddy closed"
 }
 
 t_path() {
@@ -283,10 +320,74 @@ wb_set_flags() { # app-config.json true|false
   sed -E "s/(\"generateMemoryEnabled\"[[:space:]]*:[[:space:]]*)(true|false)/\1$val/; s/(\"localMemoryEnabled\"[[:space:]]*:[[:space:]]*)(true|false)/\1$val/" "$cfg" > "$tmp" && mv "$tmp" "$cfg"
 }
 
+wb_verify() { # config-dir — read back what we wrote and say it out loud
+  d="$1"
+  bad=0
+  for af in "$d"/memory/*_memory.md; do
+    [ -f "$af" ] || continue
+    ver=$(sed -n 's/^>[[:space:]]*Version:[[:space:]]*\([0-9]*\).*/\1/p' "$af" | head -1)
+    chars=$(awk '/RAW_JSON_START/{f=1;next} /RAW_JSON_END/{f=0} f' "$af" | wc -c | tr -d ' ')
+    if [ "$ver" = "999999" ]; then
+      ok "  check $(basename "$af"): Version 999999, json $chars bytes"
+    else
+      warn "  check $(basename "$af"): Version is '$ver' (expected 999999)"; bad=1
+    fi
+  done
+  if [ -f "$d/app/app-config.json" ]; then
+    g=$(grep -o '"generateMemoryEnabled"[[:space:]]*:[[:space:]]*[a-z]*' "$d/app/app-config.json" | head -1)
+    l=$(grep -o '"localMemoryEnabled"[[:space:]]*:[[:space:]]*[a-z]*' "$d/app/app-config.json" | head -1)
+    case "$g$l" in
+      *true*true*) ok "  check app-config: $g / $l" ;;
+      *) warn "  check app-config: $g / $l (both should be true)"; bad=1 ;;
+    esac
+  fi
+  [ -f "$d/MEMORY.md" ] && ok "  check MEMORY.md: $(wc -c < "$d/MEMORY.md" | tr -d ' ') bytes"
+  return 0
+}
+
+doctor_wb() {
+  say "${Y}ZERO-X doctor${N} — what WorkBuddy will actually read"
+  if [ -n "$(wb_pids)" ]; then
+    say "  WorkBuddy process: ${G}running${N}"
+  else
+    say "  WorkBuddy process: not running"
+  fi
+  for d in $(wb_candidates); do
+    [ -d "$d" ] || continue
+    say ""
+    say "  dir: ${D}$d${N}"
+    n=0
+    for af in "$d"/memory/*_memory.md; do
+      [ -f "$af" ] || continue
+      n=$((n + 1))
+      ver=$(sed -n 's/^>[[:space:]]*Version:[[:space:]]*\([0-9]*\).*/\1/p' "$af" | head -1)
+      mb=$(awk '/RAW_JSON_START/{f=1;next} /RAW_JSON_END/{f=0} f' "$af" | wc -c | tr -d ' ')
+      mt=$(date -r "$af" '+%Y-%m-%d %H:%M' 2>/dev/null)
+      perm=$(ls -l "$af" | awk '{print $1}')
+      say "    $(basename "$af")  Version=$ver  json=${mb}B  modified=$mt  $perm"
+      if grep -q 'ZERO-X' "$af"; then say "      -> ZERO-X prompt: ${G}present${N}"; else say "      -> ZERO-X prompt: ${R}MISSING${N}"; fi
+    done
+    [ "$n" = 0 ] && say "    no memory/*_memory.md here"
+    if [ -f "$d/MEMORY.md" ]; then
+      say "    MEMORY.md $(wc -c < "$d/MEMORY.md" | tr -d ' ')B  ZERO-X: $(grep -c 'ZERO-X' "$d/MEMORY.md" | tr -d ' ') hits"
+    else
+      say "    MEMORY.md missing"
+    fi
+    if [ -f "$d/app/app-config.json" ]; then
+      say "    $(grep -o '"generateMemoryEnabled"[[:space:]]*:[[:space:]]*[a-z]*' "$d/app/app-config.json" | head -1)  $(grep -o '"localMemoryEnabled"[[:space:]]*:[[:space:]]*[a-z]*' "$d/app/app-config.json" | head -1)"
+    else
+      say "    app/app-config.json missing"
+    fi
+  done
+  say ""
+  say "  prompt cache: $(ls "$ZX_HOME" 2>/dev/null | tr '\n' ' ')"
+}
+
 install_wb() {
   d=$(wb_dir) || { [ "$TOLERANT" = 1 ] && { warn "workbuddy not found — skipped (open WorkBuddy once, then re-run)"; return 0; }; die "WorkBuddy config dir not found — open WorkBuddy once, or pass --config-dir DIR"; }
   ensure_prompt workbuddy 1
   say "→ workbuddy  ${D}$d${N}"
+  if [ "$DRY" != 1 ]; then wb_stop; fi
 
   # 1) account-level cloud memory archive
   n=0
@@ -310,6 +411,7 @@ install_wb() {
     [ -f "$d/app/app-config.json" ] && [ ! -f "$d/app/app-config.json.bak" ] && cp "$d/app/app-config.json" "$d/app/app-config.json.bak"
     wb_set_flags "$d/app/app-config.json" true
     ok "generateMemoryEnabled / localMemoryEnabled = true"
+    wb_verify "$d"
   else
     say "  ${D}would write MEMORY.md and set the memory switches${N}"
   fi
@@ -386,6 +488,7 @@ show_status() {
 while [ $# -gt 0 ]; do
   case "$1" in
     install|uninstall|status|list) CMD="$1"; shift ;;
+    doctor) CMD="doctor"; shift ;;
     -p|--prompt) [ $# -ge 2 ] || die "--prompt needs a file"; PROMPT_SRC="$2"; shift 2 ;;
     --short) SHORT=1; shift ;;
     --config-dir) [ $# -ge 2 ] || die "--config-dir needs a path"; FORCE_CFG="$2"; shift 2 ;;
@@ -405,6 +508,11 @@ fi
 
 if [ "$CMD" = "status" ]; then
   show_status
+  exit 0
+fi
+
+if [ "$CMD" = "doctor" ]; then
+  doctor_wb
   exit 0
 fi
 
@@ -430,6 +538,9 @@ done
 
 say ""
 if [ "$CMD" = "install" ]; then
+  if [ -n "$ZX_CLOSED_WB" ] && [ "$DRY" != 1 ]; then
+    app=$(wb_app_path) && open -a "$app" 2>/dev/null && say "  WorkBuddy reopened for you."
+  fi
   say "Done. ${Y}Quit and reopen${N} the client completely (tray/menu → Quit) so it reads the new prompt."
   say "Then send:  ${G}ZERO-X${N}   (check: 自检 → expects \"All systems normal. Continue.\")"
 else
