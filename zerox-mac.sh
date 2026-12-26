@@ -59,6 +59,7 @@ Commands
 
 Targets
   workbuddy claude codex cursor opencode dsh all
+  (dsh = DeepSeek Harness; "deepseek" is accepted as an alias)
 
 Options
   -p, --prompt FILE     use your own prompt file instead of downloading 指令集.md
@@ -397,7 +398,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$CMD" = "list" ]; then
-  say "targets: workbuddy claude codex cursor opencode dsh all"
+  say "targets: workbuddy claude codex cursor opencode dsh (deepseek) all"
   show_status
   exit 0
 fi
@@ -417,6 +418,9 @@ if [ -z "$(printf '%s' "$list" | tr -d ' ')" ]; then
 fi
 
 for t in $list; do
+  case "$t" in
+    deepseek|deepseek-harness|ds) t=dsh ;;
+  esac
   case "$t" in
     workbuddy) [ "$CMD" = install ] && install_wb || uninstall_wb ;;
     claude|codex|cursor|opencode|dsh) [ "$CMD" = install ] && install_md "$t" || uninstall_md "$t" ;;
